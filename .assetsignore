@@ -1,0 +1,13 @@
+# Không đưa các file này lên web
+.git
+.github
+apps-script
+README.md
+wrangler.jsonc
+.assetsignore
+.gitignore
+.gitattributes
+*.json
+*.xlsx
+*.csv
+node_modules
