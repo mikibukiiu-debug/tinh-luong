@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tính lương</title>
+<title>SALARY</title>
 <meta name="claude:search" content="Web tính lương theo tháng hai bước: duyệt chấm công từ report thô với rule trừ nghỉ không báo, đi muộn, thiếu clock in/out; rồi bảng lương có số tài khoản và đánh dấu thanh toán. Chọn được màu chủ đề hồng, xanh, tím, cam và chế độ sáng tối. Lưu dữ liệu trong trình duyệt hoặc Google Sheet.">
 <script>
 /* Áp màu chủ đề trước khi trang hiện ra để không bị nháy màu */
@@ -20,30 +20,43 @@ var h=r.getAttribute('data-theme');if(h==='dark'||h==='light')r.dataset.mode=h}c
 
 <header class="top">
  <div class="wrap">
-  <div class="brand"><i>₫</i>Tính lương</div>
+  <div class="brand">SALARY</div>
   <div class="month">
    <button class="btn ghost" id="m-prev" aria-label="Tháng trước">‹</button>
    <label for="m-pick"><span id="m-label">—</span><input type="month" id="m-pick" aria-label="Chọn tháng"></label>
    <button class="btn ghost" id="m-next" aria-label="Tháng sau">›</button>
   </div>
   <button class="btn pri" id="btn-import">Import chấm công</button>
-  <button class="btn icon ghost" id="btn-settings" aria-label="Cài đặt" title="Cài đặt">⚙</button>
+  <div class="menu-wrap">
+   <button class="btn icon ghost" id="btn-menu" aria-label="Mục khác và cài đặt" aria-haspopup="true" aria-expanded="false" title="Mục khác và cài đặt">⚙</button>
+   <div class="menu" id="menu" hidden>
+    <a href="#lich"><b>Lịch chấm công</b><span>Lưới màu từng ngày</span></a>
+    <a href="#bhxh"><b>BHXH</b><span>Danh sách & mức đóng</span></a>
+    <a href="#nhan-su"><b>Nhân sự</b><span>Thêm, sửa, account chấm công</span></a>
+    <a href="#lich-su"><b>Lịch sử tháng</b><span>Các tháng đã duyệt / đã chốt</span></a>
+    <a href="#rule"><b>Rule tính lương</b><span>Cách trừ chấm công</span></a>
+    <hr>
+    <button id="btn-lock" hidden><b>Khóa màn hình</b><span>Cần nhập lại mật khẩu để mở</span></button>
+    <button id="btn-settings"><b>Giao diện & lưu trữ</b><span>Màu, sáng/tối, Google Sheet, sao lưu</span></button>
+   </div>
+  </div>
  </div>
 </header>
 
 <main class="wrap" style="padding-bottom:80px">
  <nav class="steps" id="steps">
   <a class="step" href="#buoc-1" id="st1"><span class="n">1</span><div><b>Duyệt chấm công</b><span id="st1-t">—</span></div></a>
-  <a class="step" href="#buoc-2" id="st2"><span class="n">2</span><div><b>Bảng lương &amp; thanh toán</b><span id="st2-t">—</span></div></a>
+  <a class="step" href="#buoc-2" id="st2"><span class="n">2</span><div><b>TA POD</b><span id="st2-t">—</span></div></a>
+  <a class="step" href="#buoc-3" id="st3"><span class="n">3</span><div><b>Bảng lương final</b><span id="st3-t">—</span></div></a>
  </nav>
- <nav class="tabs" id="tabs">
-  <a href="#lich">Lịch chấm công</a><a href="#nhan-su">Nhân sự</a><a href="#lich-su">Lịch sử</a><a href="#rule">Rule</a>
- </nav>
+ <div class="crumb" id="crumb" hidden><a class="btn ghost" href="#buoc-1">← Về các bước</a><h2 id="crumb-t"></h2></div>
 
  <div id="load" class="note">Đang tải dữ liệu…</div>
  <section id="v-buoc-1" hidden></section>
- <section id="v-buoc-2" hidden></section>
+ <section id="v-pod" hidden></section>
+ <section id="v-final" hidden></section>
  <section id="v-lich" hidden></section>
+ <section id="v-bhxh" hidden></section>
  <section id="v-nhan-su" hidden></section>
  <section id="v-lich-su" hidden></section>
  <section id="v-rule" hidden>
@@ -77,11 +90,13 @@ var h=r.getAttribute('data-theme');if(h==='dark'||h==='light')r.dataset.mode=h}c
   <h2 id="f-title">Nhân sự</h2>
   <div class="grid2">
    <div class="fld"><label for="f-name">Tên nhân sự</label><input id="f-name" required></div>
-   <div class="fld"><label for="f-salary">Lương</label><input id="f-salary" inputmode="numeric" required></div>
+   <div class="fld"><label for="f-salary">Lương</label><input id="f-salary" inputmode="numeric"></div>
    <div class="fld"><label for="f-cls">Class</label><input id="f-cls" list="cls-list"></div>
    <div class="fld"><label for="f-pos">Vị trí</label><input id="f-pos"></div>
    <div class="fld"><label for="f-bhxh">Lương đóng BHXH</label><input id="f-bhxh" inputmode="numeric"></div>
    <div class="fld"><label for="f-start">Làm từ tháng</label><input id="f-start" type="month"></div>
+   <div class="fld"><label for="f-mode">Hình thức</label><select id="f-mode"><option value="">—</option><option>Offline</option><option>Remote</option></select></div>
+   <label class="chk"><input type="checkbox" id="f-bonly">Chỉ đóng BHXH (không tính lương ở bảng này)</label>
   </div>
   <div class="sec"><h3>Chấm công</h3>
    <div class="grid2">
@@ -120,6 +135,15 @@ var h=r.getAttribute('data-theme');if(h==='dark'||h==='light')r.dataset.mode=h}c
    <div class="bar" style="margin-top:6px"><button class="btn pri" id="gas-connect">Kết nối Google Sheet</button><button class="btn ghost" id="gas-off">Dùng trình duyệt này</button></div>
   </div>
   <div class="sec">
+   <h3>Mật khẩu vào web</h3>
+   <p class="sub" id="pass-now" style="margin-bottom:10px"></p>
+   <div class="grid2">
+    <div class="fld"><label for="pass-new">Mật khẩu mới</label><input id="pass-new" type="password" autocomplete="new-password"></div>
+    <div class="fld"><label for="pass-new2">Nhập lại mật khẩu</label><input id="pass-new2" type="password" autocomplete="new-password"></div>
+   </div>
+   <div class="bar" style="margin-top:10px"><button class="btn pri" id="pass-set">Đặt mật khẩu</button><button class="btn ghost danger" id="pass-off">Gỡ mật khẩu</button></div>
+  </div>
+  <div class="sec">
    <h3>Sao lưu</h3>
    <div class="bar"><button class="btn" id="b-backup">Tải file sao lưu (.json)</button><button class="btn" id="b-restore">Khôi phục từ file</button></div>
   </div>
@@ -136,6 +160,17 @@ var h=r.getAttribute('data-theme');if(h==='dark'||h==='light')r.dataset.mode=h}c
   <textarea id="paste-in" rows="10" style="width:100%"></textarea>
   <div class="acts"><button class="btn ghost" id="paste-cancel">Hủy</button><button class="btn pri" id="paste-ok">Import</button></div>
  </div>
+</div>
+<!-- Màn hình khóa -->
+<div class="lock" id="lock" hidden>
+ <form class="lock-card" id="lock-form">
+  <div class="brand" style="margin:0 0 6px;font-size:26px">SALARY</div>
+  <p class="sub" style="margin:0 0 18px">Nhập mật khẩu để vào bảng lương</p>
+  <input id="lock-pass" type="password" autocomplete="current-password" placeholder="Mật khẩu" aria-label="Mật khẩu" style="width:100%">
+  <label class="chk" style="justify-content:center"><input type="checkbox" id="lock-remember">Ghi nhớ trên máy này</label>
+  <p class="sub neg" id="lock-err" style="min-height:20px;margin:0"></p>
+  <button class="btn pri" type="submit" style="width:100%">Mở khóa</button>
+ </form>
 </div>
 <input type="file" id="file-in" accept=".xlsx,.xls,.csv" hidden>
 <input type="file" id="restore-in" accept=".json" hidden>

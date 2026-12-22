@@ -65,7 +65,6 @@ input:focus,select:focus,textarea:focus{border-color:var(--acc);outline:none;box
 /* ===================== HEADER ===================== */
 .top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
 .top .wrap{display:flex;align-items:center;gap:14px;min-height:64px;flex-wrap:wrap;padding-block:8px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;margin-right:auto}
 .brand i{width:28px;height:28px;border-radius:9px;background:var(--acc);display:grid;place-items:center;color:#fff;font-style:normal;font-size:15px}
 [data-mode=dark] .brand i{color:#15161b}
 .month{display:flex;align-items:center;gap:2px;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:3px}
@@ -74,7 +73,6 @@ input:focus,select:focus,textarea:focus{border-color:var(--acc);outline:none;box
 .month input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
 
 /* ===================== BƯỚC ===================== */
-.steps{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:22px 0 8px}
 .step{display:flex;gap:14px;align-items:center;padding:16px 18px;border-radius:16px;background:var(--paper);border:1px solid var(--line);text-decoration:none;color:inherit;box-shadow:var(--shadow);transition:border-color .15s}
 .step:hover{border-color:color-mix(in srgb,var(--acc) 45%,var(--line))}
 .step.on{border-color:var(--acc);background:var(--soft)}
@@ -86,7 +84,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--acc);outline:none;box
 .tabs a{padding:7px 13px;border-radius:9px;color:var(--ink2);text-decoration:none;font-size:14px;white-space:nowrap}
 .tabs a:hover{background:var(--soft)}
 .tabs a.on{background:var(--paper);color:var(--ink);box-shadow:var(--shadow);border:1px solid var(--line)}
-@media(max-width:640px){.steps{grid-template-columns:1fr}}
+@media(max-width:760px){.steps{grid-template-columns:1fr}}
 
 /* ===================== THẺ TỔNG ===================== */
 .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
@@ -184,3 +182,35 @@ tr.xp td{background:var(--soft);padding:2px 16px 18px}
 body.drop::after{content:"Thả file report chấm công vào đây";position:fixed;inset:12px;border:3px dashed var(--acc);border-radius:20px;background:color-mix(in srgb,var(--bg) 85%,transparent);display:grid;place-items:center;font-size:20px;font-weight:600;color:var(--acc-ink);z-index:80}
 .hide-l{display:none}
 @media(max-width:700px){.hide-l{display:block}}
+
+/* Bước 1: cột nổi bật + tick duyệt */
+.t1 th.hl{color:var(--acc-ink);background:color-mix(in srgb,var(--acc) 10%,var(--paper))}
+.t1 td.hl{background:color-mix(in srgb,var(--acc) 6%,transparent)}
+.t1 td.hl b{font-size:15.5px}
+.t1 tr.tot td.hl{background:color-mix(in srgb,var(--acc) 16%,var(--paper));color:var(--acc-ink)}
+.t1 td.hl input.cell-in{font-weight:600;background:var(--paper);border-color:color-mix(in srgb,var(--acc) 25%,var(--line))}
+.okc{width:52px;text-align:center;padding-left:12px;padding-right:4px}
+.okbox{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;border:1.5px solid var(--line);background:var(--paper);cursor:pointer}
+.okbox input{width:18px;height:18px;min-height:0;margin:0;accent-color:var(--grn);cursor:pointer}
+.okbox.on{background:var(--grn-bg);border-color:transparent}
+tr.okd .who{color:var(--ink)}
+tr.okd td:first-child{box-shadow:inset 3px 0 0 var(--grn)}
+.t1 td.hl input.cell-in::placeholder{color:var(--mute);font-weight:400;opacity:.7}
+
+/* Menu ⚙ */
+.menu-wrap{position:relative}
+.menu{position:absolute;right:0;top:calc(100% + 8px);width:290px;background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 40px rgba(15,17,24,.16);padding:6px;z-index:40}
+.menu a,.menu button{display:block;width:100%;text-align:left;padding:9px 12px;border-radius:9px;color:var(--ink);text-decoration:none;background:none;border:0;cursor:pointer;font:inherit}
+.menu a:hover,.menu button:hover,.menu a.on{background:var(--soft)}
+.menu b{display:block;font-weight:600;font-size:14.5px}
+.menu span{display:block;font-size:12.5px;color:var(--mute)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:6px 4px}
+.crumb{display:flex;align-items:center;gap:12px;margin:22px 0 18px;flex-wrap:wrap}
+.crumb h2{font-size:20px}
+.crumb .btn{padding-left:8px}
+
+/* Màn hình khóa */
+.lock{position:fixed;inset:0;z-index:100;background:var(--bg);display:grid;place-items:center;padding:20px}
+.lock-card{background:var(--paper);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow);padding:32px 28px;width:min(360px,100%);text-align:center;display:grid;gap:8px;justify-items:center}
+.lock-card .brand{justify-content:center}
+body.is-locked main,body.is-locked .top .wrap>*:not(.brand){visibility:hidden}

@@ -1,11 +1,16 @@
-# Web tính lương
+# SALARY — Web tính lương
 
 Web tính lương theo tháng, làm theo 2 sheet **Tính lương 11** (rule chấm công) và **SALARY** (bảng lương):
 
-1. **Bước 1 – Duyệt chấm công**: import report chấm công thô → web tự trừ nghỉ không báo, đi muộn, thiếu clock in/out theo rule cố định → nhập thưởng / KPI / ứng ở cột Điều chỉnh → Duyệt.
-2. **Bước 2 – Bảng lương & thanh toán**: Thực nhận lấy từ bước 1, kèm STK / ngân hàng → tick Đã trả, ghi Trans ID → Chốt thanh toán (tháng được lưu vĩnh viễn, không sửa, không xóa).
+1. **Bước 1 – Duyệt chấm công**: import report chấm công thô → web tự trừ nghỉ không báo, đi muộn, thiếu clock in/out theo rule cố định → tick duyệt từng người, nhập thưởng / KPI / ứng ở cột Điều chỉnh → Duyệt chấm công.
+2. **Bước 2 – TA POD**: tự điền lương thực nhận cho các class TA POD (để trống = lương cơ bản). Chọn class ở nút "Chọn class".
+3. **Bước 3 – Bảng lương final**: toàn bộ nhân sự, kèm STK / ngân hàng → tick Đã trả, ghi Trans ID → Chốt thanh toán (tháng được lưu vĩnh viễn, không sửa, không xóa).
+
+Lịch chấm công, BHXH, Nhân sự, Lịch sử tháng, Rule và Giao diện & lưu trữ nằm trong nút **⚙** góc trên bên phải.
 
 Chỉ nhân sự bật "Có chấm công" mới bị trừ theo report; những người khác nhận đủ lương.
+
+Tab **BHXH** liệt kê mọi người được đóng BHXH và mức lương đóng (tháng 11/2026: 12 người, tổng 107.170.000), gồm cả người **chỉ đóng BHXH** không nhận lương qua bảng này (tick ô "Chỉ đóng BHXH" trong hồ sơ nhân sự). Danh sách BHXH được chốt cùng lúc duyệt chấm công và có trong file Excel (sheet BHXH).
 
 ---
 
@@ -60,22 +65,28 @@ git push -u origin main
 3. **Branch**: `main`, thư mục `/ (root)` → **Save**.
 4. Đợi 1–2 phút, tải lại trang: GitHub hiện link dạng `https://<tên-github>.github.io/tinh-luong/`. Mở thử.
 
-### Bước A4. Gắn tên miền riêng (ví dụ `luong.congty.com`)
-**Ở nơi quản lý tên miền** (Cloudflare, Mắt Bão, PA Vietnam, GoDaddy…), thêm 1 bản ghi DNS:
+### Bước A4. Đổi sang tên miền riêng (ví dụ `salary.congty.com`)
 
-| Loại | Tên (Host) | Giá trị (Target) |
-|---|---|---|
-| `CNAME` | `luong` | `<tên-github>.github.io` |
+**4.1 – Thêm bản ghi DNS** ở nơi bạn mua / quản lý tên miền (Cloudflare, Mắt Bão, PA Vietnam, Tenten, GoDaddy…). Vào mục **Quản lý DNS** của tên miền, thêm:
 
-- Nếu dùng **Cloudflare**: để đám mây **xám (DNS only)** lúc đầu để GitHub cấp SSL; sau khi có HTTPS có thể bật lại cam.
-- Nếu muốn dùng tên miền gốc (`congty.com`, không có `luong.`) thì thay bằng 4 bản ghi `A` trỏ tới `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`.
+| Loại | Tên (Host / Name) | Giá trị (Target / Value) | TTL |
+|---|---|---|---|
+| `CNAME` | `salary` | `mikibukiiu-debug.github.io` | Auto |
 
-**Trên GitHub:**
-1. **Settings → Pages → Custom domain**: nhập `luong.congty.com` → **Save**. (GitHub tự tạo file `CNAME` trong repo.)
-2. Đợi DNS cập nhật (vài phút đến vài giờ). Khi dòng kiểm tra báo xanh, tick **Enforce HTTPS**.
-3. Mở `https://luong.congty.com` — xong.
+- Chữ `salary` là phần đứng trước tên miền, đổi tùy ý (`luong`, `payroll`…).
+- **Cloudflare**: bấm biểu tượng đám mây cho thành **xám (DNS only)**, đợi GitHub cấp HTTPS xong mới bật lại cam (nếu muốn).
+- Muốn dùng tên miền gốc không có tiền tố (`congty.com`): thay bằng 4 bản ghi `A`, Tên `@`, giá trị lần lượt `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`.
 
-> Muốn đổi sang tên miền khác: sửa bản ghi DNS mới, rồi sửa lại ô *Custom domain*.
+**4.2 – Khai báo trên GitHub**
+1. Mở `https://github.com/mikibukiiu-debug/tinh-luong/settings/pages`.
+2. Ô **Custom domain**: nhập `salary.congty.com` → **Save**. GitHub tự tạo file `CNAME` trong repo — sau đó nhớ bấm **Fetch origin / Pull** trên GitHub Desktop trước khi commit lần tới.
+3. Chờ dòng kiểm tra DNS báo xanh (vài phút đến vài giờ) → tick **Enforce HTTPS**.
+4. Mở `https://salary.congty.com`. Link cũ `mikibukiiu-debug.github.io/tinh-luong` tự chuyển sang tên miền mới.
+
+**4.3 – Lưu ý khi đổi tên miền**
+- Dữ liệu lưu trong trình duyệt gắn theo địa chỉ web. Đổi tên miền thì trình duyệt coi như web mới, **dữ liệu cũ không tự sang**. Trước khi đổi: **⚙ → Giao diện & lưu trữ → Tải file sao lưu**, đổi xong thì **Khôi phục từ file**. Nếu đã nối Google Sheet thì chỉ cần nhập lại URL + KEY.
+- Mật khẩu vào web và "Ghi nhớ trên máy này" cũng phải nhập lại một lần trên tên miền mới.
+- Đổi sang tên miền khác lần nữa: sửa bản ghi DNS, rồi sửa ô Custom domain.
 
 ---
 
@@ -99,7 +110,7 @@ Mặc định web lưu dữ liệu **trong trình duyệt đang mở** (máy kh�
 5. Copy **URL ứng dụng web** (dạng `https://script.google.com/macros/s/AKfy…/exec`).
 
 ### Bước B3. Kết nối trên web
-1. Mở web → bấm **⚙ Cài đặt**.
+1. Mở web → bấm **⚙ → Giao diện & lưu trữ**.
 2. Phần **Lưu trữ dữ liệu**: dán URL vào ô *URL Apps Script*, nhập KEY vào ô *Mật khẩu*.
 3. Nếu trình duyệt đang có dữ liệu muốn mang lên Sheet, tick **Đẩy dữ liệu đang có… lên Google Sheet**.
 4. Bấm **Kết nối Google Sheet**.
@@ -113,8 +124,8 @@ Dữ liệu nằm ở tab **DB** của Sheet — không sửa tay tab này. Web 
 
 ## PHẦN C — Nhập dữ liệu ban đầu
 
-**Cách nhanh (có sẵn 32 nhân sự + tháng 11/2026):**
-1. Mở web → **⚙ Cài đặt → Khôi phục từ file** → chọn `tinh-luong-du-lieu-thang-11.json` (file gửi riêng, **không** đưa lên GitHub).
+**Cách nhanh (có sẵn 33 nhân sự gồm 1 người chỉ đóng BHXH + tháng 11/2026):**
+1. Mở web → **⚙ → Giao diện & lưu trữ → Khôi phục từ file** → chọn `tinh-luong-du-lieu-thang-11.json` (file gửi riêng, **không** đưa lên GitHub).
 2. Nếu đã nối Google Sheet ở Phần B thì dữ liệu được ghi thẳng lên Sheet.
 
 **Hoặc tự nhập:** tab **Nhân sự → + Thêm nhân sự**. Với người chấm công: tick *Có chấm công* và nhập đúng **tên account trong report** (ví dụ `mikibukiiu`, `Chan`, `BÙI DUY BẢO`).
@@ -128,8 +139,17 @@ Dữ liệu nằm ở tab **DB** của Sheet — không sửa tay tab này. Web 
 3. Nếu web báo **account chưa gắn nhân sự**: bấm vào tên → *Gắn* vào người có sẵn / *Thêm người mới* / *Bỏ qua*.
 4. **Bước 1**: bấm từng dòng để xem chi tiết; nhập thưởng/KPI/ứng ở cột **Điều chỉnh** (`+500000`, `-200000`) kèm lý do. Muốn bỏ trừ 1 ngày: mở dòng → *Xem từng ngày* → bấm vào ngày đó. → **Duyệt chấm công**.
 5. **Bước 2**: chuyển khoản, tick **Đã trả**, ghi **Trans ID** → **Chốt thanh toán**.
-6. **Tải Excel** để lưu file 4 sheet: Bảng lương, Duyệt chấm công, Trạng thái chấm công, Chi tiết trừ lương.
+6. **Tải Excel** để lưu file 5 sheet: Bảng lương, BHXH, Duyệt chấm công, Trạng thái chấm công, Chi tiết trừ lương.
 7. Định kỳ **⚙ → Tải file sao lưu** để cất một bản dự phòng.
+
+## PHẦN E — Đặt mật khẩu vào web
+1. **⚙ → Giao diện & lưu trữ → Mật khẩu vào web**: nhập mật khẩu (ít nhất 6 ký tự) hai lần → **Đặt mật khẩu**.
+2. Từ đó, ai mở web cũng gặp màn hình **SALARY – Nhập mật khẩu**. Tick **Ghi nhớ trên máy này** để không phải nhập lại trên máy quen.
+3. Rời máy: **⚙ → Khóa màn hình**. Đổi mật khẩu: đặt lại mật khẩu mới. Bỏ: **Gỡ mật khẩu**.
+4. Mật khẩu được lưu dạng mã băm (không lưu chữ gốc), cùng chỗ với dữ liệu: nối Google Sheet thì cả team dùng chung một mật khẩu.
+
+> Mật khẩu này là **khóa màn hình**. Lớp bảo vệ dữ liệu thật là **KEY của Apps Script** (Phần B): không có KEY thì không đọc được dữ liệu trên Google Sheet dù mở được web. Đừng dùng chung KEY và mật khẩu vào web.
+> Quên mật khẩu: nếu dùng Google Sheet, mở tab **DB** của Sheet, tìm dòng `meta/settings`, xóa dòng đó (mất luôn cài đặt chung như danh sách class TA POD, account bỏ qua) rồi đặt mật khẩu mới.
 
 ## Đổi giao diện
 **⚙ Cài đặt → Màu chủ đề** (Hồng, Xanh dương, Xanh lá, Tím, Cam, Xám) và **Sáng / Tối / Theo máy**. Mỗi người chọn riêng trên máy mình.

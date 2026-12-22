@@ -27,6 +27,25 @@ const sumOf = ls => k => ls.reduce((s, l) => s + (typeof k === 'function' ? k(l)
 function toast(t) { const e = document.createElement('div'); e.className = 'toast'; e.textContent = t; document.body.appendChild(e); setTimeout(() => e.remove(), 3200); }
 const fail = e => { console.error(e); toast('Không lưu được: ' + (e && (e.message || e.code) || 'lỗi')); };
 
+/* ---------- Mật khẩu vào web ----------
+   Lưu dạng mã băm SHA-256 (kèm salt) trong meta/settings, không lưu mật khẩu gốc.
+   Đây là khóa màn hình; dữ liệu trên Google Sheet được bảo vệ thêm bằng KEY của Apps Script. */
+const UNLOCK_KEY = 'payroll-unlock';
+async function hashPass(pass, salt) {
+  if (!(window.crypto && crypto.subtle)) throw new Error('Trình duyệt không hỗ trợ mã hóa (cần mở qua https)');
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + '|' + pass));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function unlockedHash() { try { return sessionStorage.getItem(UNLOCK_KEY) || localStorage.getItem(UNLOCK_KEY) || ''; } catch (e) { return ''; } }
+function isLocked() { return !!(S.settings.passHash && unlockedHash() !== S.settings.passHash); }
+function showLock() {
+  const lk = isLocked();
+  $('lock').hidden = !lk; document.body.classList.toggle('is-locked', lk);
+  if (lk) { $('lock-err').textContent = ''; setTimeout(() => $('lock-pass').focus(), 50); }
+  $('btn-lock').hidden = !S.settings.passHash;
+  return lk;
+}
+
 /* ---------- Trạng thái ---------- */
 const S = { staff: new Map(), months: new Map(), settings: { ignore: [] }, cur: null, view: 'buoc-1', ready: false,
   f1: 'att', f2: 'all', c2: '', q1: '', q2: '', open: new Set(), detId: null };
@@ -45,7 +64,7 @@ Store.onChange(data => {
   }
   S.staff = staff; S.months = months;
   S.settings = { ignore: [], ...(data['meta/settings'] || {}) };
-  if (S.ready) render();
+  if (S.ready) { showLock(); render(); }
 });
 
 /* ---------- Tính toán ---------- */
@@ -56,20 +75,21 @@ function findRow(m, name, account) {
   return m.report.rows.find(r => k1 && norm(r.name) === k1) || m.report.rows.find(r => norm(r.name) === k2) || null;
 }
 function monthLines(m, month) {
-  if (m && m.snapshot) return m.snapshot.lines.map(l => { const x = (m.lines || {})[l.id] || {}; return { bhxh: 0, ...l, paid: !!x.paid, transId: x.transId || '', note: x.note || '' }; });
+  if (m && m.snapshot) return m.snapshot.lines.map(l => { const x = (m.lines || {})[l.id] || {}, man = (x.manual === 0 || x.manual) ? +x.manual : null; return { bhxh: 0, ...l, manual: man, approved: man != null ? man : l.approved, podNote: x.podNote || '', paid: !!x.paid, transId: x.transId || '', note: x.note || '' }; });
   const out = [];
   for (const st of staffList()) {
     const ln = ((m && m.lines) || {})[st.id] || {};
+    if (st.bhxhOnly) continue;
     if (ln.exclude) continue;
     if (!st.active && !ln.include) continue;
     if (st.start && st.start > month) continue;
     const salary = +st.salary || 0; let calc = null, row = null, noData = false;
     if (st.attendance) { row = findRow(m, st.name, st.account); if (row) calc = personCalc(salary, row.days, m.report.dates, ln.waived); else noData = true; }
     const z = { n: 0, amt: 0 }, total = calc ? calc.total : 0, actual = salary - total, adjust = +ln.adjust || 0;
-    out.push({ id: st.id, name: st.name, cls: st.cls || '', position: st.position || '', salary, bhxh: +st.bhxh || 0, attendance: !!st.attendance, account: st.account || '', group: row ? row.group : '',
+    out.push({ id: st.id, name: st.name, cls: st.cls || '', position: st.position || '', salary, bhxh: +st.bhxh || 0, workMode: st.workMode || '', attendance: !!st.attendance, account: st.account || '', group: row ? row.group : '',
       recvName: st.recvName || '', bankNo: st.bankNo || '', bank: st.bank || '', payMethod: st.payMethod || '',
-      absent: calc ? calc.absent : z, late: calc ? calc.late : z, miss: calc ? calc.miss : z, total, actual, adjust, reason: ln.reason || '', approved: actual + adjust,
-      dayText: calc ? calc.dayText : '', waived: ln.waived || [], noData, paid: !!ln.paid, transId: ln.transId || '', note: ln.note || '' });
+      absent: calc ? calc.absent : z, late: calc ? calc.late : z, miss: calc ? calc.miss : z, total, actual, adjust, reason: ln.reason || '', manual: (ln.manual === 0 || ln.manual) ? +ln.manual : null, approved: (ln.manual === 0 || ln.manual) ? +ln.manual : actual + adjust,
+      dayText: calc ? calc.dayText : '', waived: ln.waived || [], noData, podNote: ln.podNote || '', ok: !!ln.ok, paid: !!ln.paid, transId: ln.transId || '', note: ln.note || '' });
   }
   return out;
 }
@@ -78,6 +98,17 @@ function unmatched(m) {
   const ign = new Set((S.settings.ignore || []).map(norm)), keys = new Set();
   for (const st of S.staff.values()) { if (st.account) keys.add(norm(st.account)); keys.add(norm(st.name)); }
   return m.report.rows.filter(r => !keys.has(norm(r.name)) && !ign.has(norm(r.name)));
+}
+
+/* Danh sách đóng BHXH của tháng: người trong bảng lương có BHXH + người chỉ đóng BHXH */
+function bhxhExtra(m, month) {
+  if (m && m.snapshot) return m.snapshot.bhxhExtra || [];
+  return staffList().filter(st => st.bhxhOnly && st.active !== false && +st.bhxh > 0 && !(st.start && st.start > month))
+    .map(st => ({ id: st.id, name: st.name, cls: st.cls || '', position: st.position || '', workMode: st.workMode || '', bhxh: +st.bhxh, salary: 0, bhxhOnly: true }));
+}
+function bhxhRows(m, month, lines) {
+  const ws = id => (S.staff.get(id) || {}).workMode || '';
+  return [...lines.filter(l => l.bhxh > 0).map(l => ({ ...l, workMode: l.workMode || ws(l.id) })), ...bhxhExtra(m, month)];
 }
 
 /* ---------- Hộp thoại ---------- */
@@ -146,14 +177,14 @@ async function saveLine(id, patch) { try { await ensureMonth(); await Store.upda
 
 async function approve() {
   const m = curM(), lines = monthLines(m, S.cur);
-  const nod = lines.filter(l => l.noData), unm = unmatched(m), chk = lines.filter(l => /Cần kiểm tra/.test(l.dayText));
-  const warn = [nod.length && `${nod.length} người chấm công không có trong report`, unm.length && `${unm.length} account chưa gắn nhân sự`, chk.length && `${chk.length} người có ngày cần kiểm tra`].filter(Boolean);
+  const nod = lines.filter(l => l.noData), unm = unmatched(m), chk = lines.filter(l => /Cần kiểm tra/.test(l.dayText)), todo = lines.filter(l => l.attendance && !l.ok), podTodo = lines.filter(l => isPod(l) && l.manual == null);
+  const warn = [todo.length && `${todo.length} người chấm công chưa tick duyệt: ${todo.map(l => l.name).join(', ')}`, nod.length && `${nod.length} người chấm công không có trong report`, unm.length && `${unm.length} account chưa gắn nhân sự`, chk.length && `${chk.length} người có ngày cần kiểm tra`].filter(Boolean);
   const v = await dialog(`<h2>Duyệt chấm công ${mShort(S.cur)}</h2><p>Thực nhận <b>${fmt(sumOf(lines)('approved'))}</b> cho ${lines.length} người. Sau khi duyệt, số liệu chuyển sang bước 2 để thanh toán; vẫn hủy duyệt được cho đến khi chốt thanh toán.</p>
     ${warn.length ? `<div class="note warn">${esc(warn.join(' · '))}</div>` : ''}<div class="fld"><label for="d-appr">Người duyệt</label><input id="d-appr" value="${esc(S.settings.lastApprover || '')}"></div>`,
     [{ t: 'Hủy', c: 'ghost' }, { t: 'Duyệt chấm công', c: 'pri', get: d => ({ name: d.querySelector('#d-appr').value.trim() }) }]);
   if (!v) return;
-  const snap = lines.map(({ paid, transId, note, ...l }) => l);
-  await Store.update(mpath(), { status: 'approved', snapshot: { lines: snap, approver: v.name, approvedAt: nowStr() }, log: logAdd(m, 'Duyệt chấm công' + (v.name ? ' · ' + v.name : '')) }).catch(fail);
+  const snap = lines.map(({ paid, transId, note, ok, manual, ...l }) => ({ ...l, approved: l.actual + l.adjust }));
+  await Store.update(mpath(), { status: 'approved', snapshot: { lines: snap, bhxhExtra: bhxhExtra(m, S.cur), approver: v.name, approvedAt: nowStr() }, log: logAdd(m, 'Duyệt chấm công' + (v.name ? ' · ' + v.name : '')) }).catch(fail);
   if (v.name && v.name !== S.settings.lastApprover) Store.set('meta/settings', { ...S.settings, lastApprover: v.name }).catch(() => {});
   location.hash = 'buoc-2';
 }
@@ -163,8 +194,8 @@ async function unapprove() {
   location.hash = 'buoc-1';
 }
 async function markPaid() {
-  const un = monthLines(curM(), S.cur).filter(l => !l.paid);
-  if (!(await dialog(`<h2>Chốt thanh toán ${mShort(S.cur)}?</h2><p>Tháng sẽ được lưu vĩnh viễn và khóa chỉnh sửa.</p>${un.length ? `<div class="note warn">${un.length} người chưa tick đã trả: ${esc(un.map(l => l.name).join(', '))}. Sau khi chốt vẫn tick đã trả được cho những người này.</div>` : '<div class="note ok">Tất cả đã được tick đã trả.</div>'}`,
+  const all = monthLines(curM(), S.cur), un = all.filter(l => !l.paid), podTodo = all.filter(l => isPod(l) && l.manual == null);
+  if (!(await dialog(`<h2>Chốt thanh toán ${mShort(S.cur)}?</h2><p>Tháng sẽ được lưu vĩnh viễn và khóa chỉnh sửa.</p>${podTodo.length ? `<div class="note warn">${podTodo.length} người TA POD chưa điền thực nhận, sẽ nhận lương cơ bản.</div>` : ''}${un.length ? `<div class="note warn">${un.length} người chưa tick đã trả: ${esc(un.map(l => l.name).join(', '))}. Sau khi chốt vẫn tick đã trả được cho những người này.</div>` : '<div class="note ok">Tất cả đã được tick đã trả.</div>'}`,
     [{ t: 'Hủy', c: 'ghost' }, { t: 'Chốt thanh toán', c: 'pri', v: true }]))) return;
   await Store.update(mpath(), { status: 'paid', paidAt: nowStr(), log: logAdd(curM(), 'Chốt thanh toán') }).catch(fail);
 }
@@ -181,6 +212,8 @@ function exportXlsx() {
   add([['Tên nhân sự', 'Class', 'Lương thanh toán', 'BHXH', 'Thực nhận', 'Lương trên ngày', 'Tên người nhận', 'STK', 'Ngân hàng', 'Thanh toán', 'Trans ID', 'Phương thức TT', 'Note', 'Vị trí'],
     ...lines.map(l => [l.name, l.cls, l.salary, l.bhxh || '', l.approved, Math.round(l.salary / 28), l.recvName, l.bankNo, l.bank, l.paid ? 'PAID' : 'UNPAID', l.transId, l.payMethod, l.note, l.position]),
     ['TỔNG CỘNG', '', sum('salary'), sum('bhxh'), sum('approved')]], 'Bảng lương');
+  const bx = bhxhRows(m, S.cur, lines);
+  add([['Tên nhân sự', 'Class', 'Hình thức', 'Lương thực nhận', 'Lương đóng BHXH', 'Ghi chú'], ...bx.map(l => [l.name, l.cls, l.workMode, l.bhxhOnly ? '' : l.approved, l.bhxh, l.bhxhOnly ? 'Chỉ đóng BHXH' : '']), ['TỔNG CỘNG', '', '', '', bx.reduce((a, l) => a + l.bhxh, 0)]], 'BHXH');
   const al = lines.filter(l => l.attendance || l.adjust);
   add([['Tên nhân sự', 'Lương', 'Nghỉ không báo', 'Đi muộn', 'Thiếu clock in/out', 'Tổng trừ', 'SL nghỉ KB', 'SL muộn', 'SL thiếu clock', 'Thu nhập thực tế', 'Điều chỉnh', 'Lý do', 'Thu nhập duyệt', 'Ngày cụ thể'],
     ...al.map(l => [l.name, l.salary, l.absent.amt, l.late.amt, l.miss.amt, l.total, l.absent.n, l.late.n, l.miss.n, l.actual, l.adjust, l.reason, l.approved, l.dayText])], 'Duyệt chấm công');
@@ -203,7 +236,7 @@ function copyFull() {
 }
 function copyAtt() {
   copyText([['Tên nhân sự', 'Lương', 'Nghỉ không báo', 'Đi muộn', 'Thiếu clock', 'Tổng trừ', 'Thu nhập thực tế', 'Điều chỉnh', 'Lý do', 'Thu nhập duyệt', 'Ngày cụ thể'].join('\t'),
-    ...monthLines(curM(), S.cur).filter(l => l.attendance || l.adjust).map(l => [l.name, l.salary, l.absent.amt, l.late.amt, l.miss.amt, l.total, l.actual, l.adjust, l.reason, l.approved, l.dayText.replace(/\n/g, ' | ')].join('\t'))].join('\n'));
+    ...monthLines(curM(), S.cur).filter(l => l.attendance).map(l => [l.name, l.salary, l.absent.amt, l.late.amt, l.miss.amt, l.total, l.actual, l.adjust, l.reason, l.approved, l.dayText.replace(/\n/g, ' | ')].join('\t'))].join('\n'));
 }
 function backup() {
   const docs = {}; for (const [p, d] of Object.entries(Store.data)) docs[p] = d;
@@ -227,14 +260,11 @@ $('restore-in').onchange = async e => {
 function renderTop(lines) {
   const m = curM(), st = status(m);
   $('m-label').textContent = mLabel(S.cur); $('m-pick').value = S.cur;
-  const s1 = $('st1'), s2 = $('st2'), att = lines.filter(l => l.attendance).length;
-  s1.classList.toggle('done', st !== 'draft'); s2.classList.toggle('done', st === 'paid');
-  s1.querySelector('.n').textContent = st !== 'draft' ? '✓' : '1';
-  s2.querySelector('.n').textContent = st === 'paid' ? '✓' : '2';
-  $('st1-t').textContent = !m ? 'Chưa có dữ liệu' : st === 'draft' ? (m.report ? `Chờ duyệt · ${att} người chấm công` : 'Chưa import report') : 'Đã duyệt' + (m.snapshot && m.snapshot.approver ? ' · ' + m.snapshot.approver : '');
-  $('st2-t').textContent = st === 'draft' ? 'Mở sau khi duyệt chấm công' : st === 'paid' ? 'Đã chốt · ' + (m.paidAt || '').slice(0, 10) : `Đã trả ${lines.filter(l => l.paid).length}/${lines.length}`;
-  s1.classList.toggle('on', S.view === 'buoc-1'); s2.classList.toggle('on', S.view === 'buoc-2');
-  for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.getAttribute('href') === '#' + S.view);
+  const att = lines.filter(l => l.attendance), pod = lines.filter(isPod), podDone = pod.filter(l => l.manual != null).length;
+  const set = (i, done, num, text) => { const e = $('st' + i); e.classList.toggle('done', done); e.querySelector('.n').textContent = done ? '✓' : num; $('st' + i + '-t').textContent = text; e.classList.toggle('on', S.view === 'buoc-' + i); };
+  set(1, st !== 'draft', 1, !m ? 'Chưa có dữ liệu' : st === 'draft' ? (m.report ? `Chờ duyệt · Đã tick ${att.filter(l => l.ok).length}/${att.length}` : 'Chưa import report') : 'Đã duyệt' + (m.snapshot && m.snapshot.approver ? ' · ' + m.snapshot.approver : ''));
+  set(2, st === 'paid' || (pod.length > 0 && podDone === pod.length), 2, !m ? '—' : st === 'paid' ? 'Đã chốt' : `Đã điền ${podDone}/${pod.length}`);
+  set(3, st === 'paid', 3, st === 'draft' ? 'Mở sau khi duyệt chấm công' : st === 'paid' ? 'Đã chốt · ' + (m.paidAt || '').slice(0, 10) : `Đã trả ${lines.filter(l => l.paid).length}/${lines.length}`);
 }
 function cards(list) { return `<div class="cards">${list.map(([k, v, s, hl]) => `<div class="card${hl ? ' hl' : ''}"><span>${k}</span><b>${v}</b>${s ? `<small>${s}</small>` : ''}</div>`).join('')}</div>`; }
 const emptyMonth = () => `<div class="empty"><h2>${mLabel(S.cur)} chưa có dữ liệu</h2><p>Import report chấm công để bắt đầu tính lương tháng này.</p><div class="bar" style="justify-content:center"><button class="btn pri" id="e-imp">Import chấm công</button><button class="btn ghost" id="e-new">Tạo tháng không cần report</button></div></div>`;
@@ -249,34 +279,38 @@ function warnBlock(m, lines) {
 const chev = '<td class="chev" aria-hidden="true">›</td>';
 
 /* ---------- Bước 1: Duyệt chấm công ---------- */
-function vStep1(lines) {
+function vStep1(allLines) {
   const m = curM(), st = status(m), lk = locked(m), v = $('v-buoc-1');
   if (!m) { v.innerHTML = emptyMonth(); return; }
-  const all = sumOf(lines);
+  const lines = allLines.filter(l => l.attendance);          // Bước 1 chỉ gồm người chấm công
+  const all = sumOf(lines), okN = lines.filter(l => lk || l.ok).length;
   let h = cards([
-    ['Người chấm công', lines.filter(l => l.attendance).length, `trên ${lines.length} nhân sự`],
+    ['Người chấm công', lines.length, `Đã duyệt ${okN}/${lines.length}`],
     ['Trừ chấm công', all('total') ? '−' + fmt(all('total')) : '0', `${all(l => l.absent.n)} nghỉ KB · ${all(l => l.late.n)} muộn · ${all(l => l.miss.n)} thiếu clock`],
     ['Điều chỉnh', sgn(all('adjust')) || '0', `${lines.filter(l => l.adjust).length} người có thưởng / trừ`],
-    ['Thu nhập duyệt', fmt(all('approved')), 'tổng cả bảng lương', 1]]);
-  h += warnBlock(m, lines);
-  if (st !== 'draft') h += `<div class="note ok"><span>Đã duyệt chấm công${m.snapshot && m.snapshot.approver ? ' bởi ' + esc(m.snapshot.approver) : ''} lúc ${esc(m.snapshot ? m.snapshot.approvedAt : '')}.</span><span class="sp"></span><a class="btn" href="#buoc-2">Sang bước 2 →</a></div>`;
-  h += `<div class="bar"><input class="search" id="q1" placeholder="Tìm tên…" value="${esc(S.q1)}"><select id="f1"><option value="att">Người chấm công</option><option value="ded">Có trừ hoặc điều chỉnh</option><option value="all">Tất cả nhân sự</option></select><span class="sp"></span>
+    ['Thu nhập duyệt', fmt(all('approved')), 'Của người chấm công', 1]]);
+  h += warnBlock(m, allLines);
+  if (st !== 'draft') h += `<div class="note ok"><span>Đã duyệt chấm công${m.snapshot && m.snapshot.approver ? ' bởi ' + esc(m.snapshot.approver) : ''} lúc ${esc(m.snapshot ? m.snapshot.approvedAt : '')}.</span><span class="sp"></span><a class="btn" href="#buoc-2">Sang bước 2: TA POD →</a></div>`;
+  h += `<div class="bar"><input class="search" id="q1" placeholder="Tìm tên…" value="${esc(S.q1)}"><select id="f1"><option value="att">Tất cả người chấm công</option><option value="ded">Có trừ hoặc điều chỉnh</option><option value="todo">Chưa tick duyệt</option></select><span class="sp"></span>
     <button class="btn ghost" id="b-copy1">Copy</button>${st === 'draft' ? '<button class="btn pri" id="b-appr">Duyệt chấm công</button>' : ''}${st === 'approved' ? '<button class="btn ghost danger" id="b-unappr">Hủy duyệt</button>' : ''}</div>`;
   let ls = lines; const q = norm(S.q1); if (q) ls = ls.filter(l => norm(l.name).includes(q));
-  if (S.f1 === 'att') ls = ls.filter(l => l.attendance || l.adjust); if (S.f1 === 'ded') ls = ls.filter(l => l.total || l.adjust);
-  const sum = sumOf(ls);
-  h += `<div class="panel" data-live><table><thead><tr><th>Nhân sự</th><th class="num hide-s">Lương</th><th class="num">Trừ chấm công</th><th class="num">Điều chỉnh</th><th class="hide-s">Lý do</th><th class="num">Thu nhập duyệt</th><th></th></tr></thead><tbody>` +
+  if (S.f1 === 'ded') ls = ls.filter(l => l.total || l.adjust); if (S.f1 === 'todo') ls = ls.filter(l => !(lk || l.ok));
+  const sum = sumOf(ls), allOk = ls.length && ls.every(l => lk || l.ok);
+  h += `<div class="panel" data-live><table class="t1"><thead><tr>
+      <th class="okc"><label class="okbox" title="Tick tất cả"><input type="checkbox" id="ok-all" ${allOk ? 'checked' : ''} ${lk ? 'disabled' : ''} aria-label="Tick duyệt tất cả"></label></th>
+      <th>Nhân sự</th><th class="num hide-s">Lương</th><th class="num">Trừ chấm công</th><th class="num hl">Điều chỉnh</th><th class="hide-s">Lý do</th><th class="num hl">Thu nhập duyệt</th><th></th></tr></thead><tbody>` +
     ls.map(l => {
-      const o = S.open.has('1' + l.id);
+      const o = S.open.has('1' + l.id), ok = lk || l.ok;
       const badges = [l.absent.n && `<span class="badge b-red">${l.absent.n} nghỉ</span>`, l.late.n && `<span class="badge b-amb">${l.late.n} muộn</span>`, l.miss.n && `<span class="badge b-amb">${l.miss.n} thiếu</span>`].filter(Boolean).join(' ');
-      return `<tr class="row${o ? ' open' : ''}" data-id="${esc(l.id)}" data-k="1">
-        <td><span class="who">${esc(l.name)}</span>${l.attendance ? '' : '<span class="chip">không chấm công</span>'}${l.noData && m.report ? '<span class="chip neg">không có data</span>' : ''}<div class="sub">${badges || esc(l.cls)}</div></td>
+      return `<tr class="row${o ? ' open' : ''}${ok ? ' okd' : ''}" data-id="${esc(l.id)}" data-k="1">
+        <td class="okc"><label class="okbox${ok ? ' on' : ''}"><input type="checkbox" data-f="ok" ${ok ? 'checked' : ''} ${lk ? 'disabled' : ''} aria-label="Đã duyệt ${esc(l.name)}"></label></td>
+        <td><span class="who">${esc(l.name)}</span>${l.noData && m.report ? '<span class="chip neg">Không có data</span>' : ''}<div class="sub">${badges || esc(l.cls)}</div></td>
         <td class="num mute hide-s">${fmt(l.salary)}</td>
         <td class="num ${l.total ? 'neg' : 'mute'}">${l.total ? '−' + fmt(l.total) : '—'}</td>
-        <td class="num">${lk ? (l.adjust ? `<span class="${l.adjust < 0 ? 'neg' : 'pos'}">${sgn(l.adjust)}</span>` : '<span class="mute">—</span>') : `<input class="cell-in r" data-f="adjust" value="${l.adjust ? (l.adjust < 0 ? '-' : '+') + fmt(Math.abs(l.adjust)) : ''}" inputmode="numeric" placeholder="+ / −" aria-label="Điều chỉnh ${esc(l.name)}">`}</td>
+        <td class="num hl">${lk ? (l.adjust ? `<b class="${l.adjust < 0 ? 'neg' : 'pos'}">${sgn(l.adjust)}</b>` : '<span class="mute">—</span>') : `<input class="cell-in r" data-f="adjust" value="${l.adjust ? (l.adjust < 0 ? '-' : '+') + fmt(Math.abs(l.adjust)) : ''}" inputmode="numeric" placeholder="+ / −" aria-label="Điều chỉnh ${esc(l.name)}">`}</td>
         <td class="hide-s">${lk ? `<span class="mute">${esc(l.reason) || '—'}</span>` : `<input class="cell-in" data-f="reason" value="${esc(l.reason)}" placeholder="Thưởng, KPI, ứng…" aria-label="Lý do ${esc(l.name)}">`}</td>
-        <td class="num"><b>${fmt(l.approved)}</b></td>${chev}</tr>` +
-        (o ? `<tr class="xp"><td colspan="7"><div class="kv">
+        <td class="num hl"><b>${fmt(l.approved)}</b></td>${chev}</tr>` +
+        (o ? `<tr class="xp"><td colspan="8"><div class="kv">
           <div><span>Lương</span><b>${fmt(l.salary)}</b></div>
           <div><span>Nghỉ không báo</span><b class="${l.absent.n ? 'neg' : ''}">${l.absent.n ? l.absent.n + ' ngày · −' + fmt(l.absent.amt) : '—'}</b></div>
           <div><span>Đi muộn</span><b class="${l.late.n ? 'neg' : ''}">${l.late.n ? l.late.n + ' lần · −' + fmt(l.late.amt) : '—'}</b></div>
@@ -285,23 +319,23 @@ function vStep1(lines) {
           ${l.group ? `<div><span>Ca làm</span><b>${esc(l.group)}</b></div>` : ''}
           ${l.reason ? `<div class="wide"><span>Lý do điều chỉnh</span><b>${esc(l.reason)}</b></div>` : ''}
           ${l.dayText ? `<div class="wide"><span>Ngày cụ thể</span><div class="days">${esc(l.dayText)}</div></div>` : ''}
-          <div class="wide bar" style="margin:4px 0 0">${l.attendance && m.report ? `<button class="btn" data-det="${esc(l.id)}">Xem từng ngày${lk ? '' : ' / bỏ trừ ngày'}</button>` : ''}${lk ? '' : `<button class="btn ghost danger" data-excl="${esc(l.id)}">Loại khỏi tháng này</button>`}</div>
+          <div class="wide bar" style="margin:4px 0 0">${m.report ? `<button class="btn" data-det="${esc(l.id)}">Xem từng ngày${lk ? '' : ' / bỏ trừ ngày'}</button>` : ''}${lk ? '' : `<button class="btn ghost danger" data-excl="${esc(l.id)}">Loại khỏi tháng này</button>`}</div>
         </div></td></tr>` : '');
     }).join('') +
-    `<tr class="tot"><td>Tổng · ${ls.length} người</td><td class="num hide-s">${fmt(sum('salary'))}</td><td class="num neg">${sum('total') ? '−' + fmt(sum('total')) : '—'}</td><td class="num">${sgn(sum('adjust')) || '—'}</td><td class="hide-s"></td><td class="num">${fmt(sum('approved'))}</td><td></td></tr></tbody></table></div>
-    <p class="hint">Bấm vào một dòng để xem chi tiết. Mọi khoản cộng / trừ (thưởng, KPI, ứng, giảm trừ) nhập ở cột <b>Điều chỉnh</b>, ví dụ <b>+500000</b> hoặc <b>-200000</b>.${S.f1 === 'att' ? ' Chọn "Tất cả nhân sự" để điều chỉnh cho người không chấm công.' : ''}</p>`;
+    `<tr class="tot"><td class="okc sub">${ls.filter(l => lk || l.ok).length}/${ls.length}</td><td>Tổng · ${ls.length} người</td><td class="num hide-s">${fmt(sum('salary'))}</td><td class="num neg">${sum('total') ? '−' + fmt(sum('total')) : '—'}</td><td class="num hl">${sgn(sum('adjust')) || '—'}</td><td class="hide-s"></td><td class="num hl">${fmt(sum('approved'))}</td><td></td></tr></tbody></table></div>
+    <p class="hint">Tick ô đầu dòng khi đã kiểm tra xong từng người. Thưởng, KPI, ứng, giảm trừ nhập ở cột <b>Điều chỉnh</b>, ví dụ <b>+500000</b> hoặc <b>-200000</b>. Người không chấm công nhận đủ lương và chỉ hiện ở Bước 2. Bấm vào dòng để xem chi tiết.</p>`;
   if (m.log && m.log.length) h += `<details style="margin-top:16px"><summary class="sub" style="cursor:pointer">Nhật ký tháng (${m.log.length})</summary><ul class="sub">${m.log.slice().reverse().map(x => `<li>${esc(x.at)} · ${esc(x.a)}</li>`).join('')}</ul></details>`;
   v.innerHTML = h; $('f1').value = S.f1;
 }
 
 /* ---------- Bước 2: Bảng lương & thanh toán ---------- */
 function vStep2(lines) {
-  const m = curM(), st = status(m), v = $('v-buoc-2');
+  const m = curM(), st = status(m), v = $('v-final');
   if (!m) { v.innerHTML = emptyMonth(); return; }
   const pay = st !== 'draft', all = sumOf(lines), paidN = lines.filter(l => l.paid).length, rem = lines.filter(l => !l.paid).reduce((s, l) => s + l.approved, 0);
   let h = cards([
     ['Nhân sự', lines.length, `${new Set(lines.map(l => l.cls)).size} class`],
-    ['Tổng lương', fmt(all('salary')), `BHXH ${fmt(all('bhxh'))}`],
+    ['Tổng lương', fmt(all('salary')), `BHXH ${fmt(bhxhRows(m, S.cur, lines).reduce((a, l) => a + l.bhxh, 0))} · <a href="#bhxh">xem</a>`],
     ['Thực nhận', fmt(all('approved')), all('approved') !== all('salary') ? `chênh ${sgn(all('approved') - all('salary'))} so với lương` : 'bằng tổng lương', 1],
     ['Đã trả', `${paidN}/${lines.length}`, `còn phải trả ${fmt(rem)}`]]);
   if (!pay) h += `<div class="note warn"><span>Chấm công chưa duyệt — số Thực nhận đang tạm tính, chưa tick thanh toán được.</span><span class="sp"></span><a class="btn" href="#buoc-1">← Về bước 1</a></div>`;
@@ -316,7 +350,7 @@ function vStep2(lines) {
       const o = S.open.has('2' + l.id), lp = !pay || (st === 'paid' && l.paid), d = l.approved - l.salary;
       return `<tr class="row${o ? ' open' : ''}" data-id="${esc(l.id)}" data-k="2">
         <td><span class="who">${esc(l.name)}</span><div class="sub">${esc(l.cls)}${l.position ? ' · ' + esc(l.position) : ''}</div></td>
-        <td class="num"><b>${fmt(l.approved)}</b>${d ? `<div class="sub ${d < 0 ? 'neg' : 'pos'}">${sgn(d)}</div>` : ''}</td>
+        <td class="num"><b>${fmt(l.approved)}</b>${d ? `<div class="sub ${d < 0 ? 'neg' : 'pos'}">${sgn(d)}</div>` : ''}${l.manual != null ? '<div class="sub">Tự điền</div>' : ''}</td>
         <td class="hide-s">${esc(l.bank) || '<span class="mute">—</span>'}<div class="sub">${esc(l.bankNo)}</div></td>
         <td><label class="pay${l.paid ? ' on' : ''}"><input type="checkbox" data-f="paid" ${l.paid ? 'checked' : ''} ${lp ? 'disabled' : ''} aria-label="Đã trả ${esc(l.name)}">${l.paid ? 'Đã trả' : 'Chưa trả'}</label></td>
         <td class="hide-s">${lp ? `<span class="mute">${esc(l.transId) || '—'}</span>` : `<input class="cell-in" data-f="transId" value="${esc(l.transId)}" placeholder="—" aria-label="Trans ID ${esc(l.name)}">`}</td>${chev}</tr>` +
@@ -325,7 +359,8 @@ function vStep2(lines) {
           ${d ? `<div><span>Chênh so với lương</span><b class="${d < 0 ? 'neg' : 'pos'}">${sgn(d)}</b></div>` : ''}
           <div><span>Tên người nhận</span><b>${esc(l.recvName) || '—'}</b></div><div><span>Số tài khoản</span><b>${esc(l.bankNo) || '—'}</b></div><div><span>Ngân hàng</span><b>${esc(l.bank) || '—'}</b></div>
           <div><span>Phương thức TT</span><b>${esc(l.payMethod) || '—'}</b></div>
-          ${l.reason ? `<div class="wide"><span>Lý do điều chỉnh (bước 1)</span><b>${esc(l.reason)}</b></div>` : ''}
+          <div><span>Hình thức</span><b>${esc(l.workMode || (S.staff.get(l.id) || {}).workMode) || '—'}</b></div>
+          ${l.reason ? `<div class="wide"><span>Lý do điều chỉnh (bước 1)</span><b>${esc(l.reason)}</b></div>` : ''}${l.podNote ? `<div class="wide"><span>Ghi chú TA POD (bước 2)</span><b>${esc(l.podNote)}</b></div>` : ''}
           <div class="wide fld"><label for="nt-${esc(l.id)}">Note</label>${st === 'paid' && l.paid ? `<b>${esc(l.note) || '—'}</b>` : `<input id="nt-${esc(l.id)}" style="width:100%" data-f="note" data-id2="${esc(l.id)}" value="${esc(l.note)}" placeholder="Ghi chú thanh toán">`}</div>
           ${lp ? '' : `<div class="wide fld hide-l"><label for="ti-${esc(l.id)}">Trans ID</label><input id="ti-${esc(l.id)}" style="width:100%" data-f="transId" data-id2="${esc(l.id)}" value="${esc(l.transId)}"></div>`}
         </div></td></tr>` : '');
@@ -354,15 +389,83 @@ function vCal() {
 function vStaff() {
   const L = staffList(), q = norm(S.qs || '');
   const ls = q ? L.filter(s => norm(s.name).includes(q) || norm(s.cls).includes(q)) : L;
-  $('v-nhan-su').innerHTML = cards([['Đang làm', L.filter(s => s.active).length, ''], ['Có chấm công', L.filter(s => s.attendance && s.active).length, ''], ['Tổng lương', fmt(L.filter(s => s.active).reduce((a, s) => a + (+s.salary || 0), 0)), 'người đang làm'], ['Class', new Set(L.map(s => s.cls).filter(Boolean)).size, '']]) +
+  $('v-nhan-su').innerHTML = cards([['Đang làm', L.filter(s => s.active && !s.bhxhOnly).length, `${L.filter(s => s.active && s.attendance).length} người chấm công`], ['Tổng lương', fmt(L.filter(s => s.active).reduce((a, s) => a + (+s.salary || 0), 0)), 'người đang làm'], ['Đóng BHXH', L.filter(s => s.active && +s.bhxh > 0).length, fmt(L.filter(s => s.active).reduce((a, s) => a + (+s.bhxh || 0), 0))], ['Class', new Set(L.map(s => s.cls).filter(Boolean)).size, '']]) +
     `<div class="bar"><input class="search" id="qs" placeholder="Tìm tên / class…" value="${esc(S.qs || '')}"><span class="sp"></span><button class="btn pri" id="b-add">+ Thêm nhân sự</button></div>
-    <div class="panel"><table><thead><tr><th>Nhân sự</th><th class="num">Lương</th><th>Chấm công</th><th class="hide-s">Thanh toán</th><th></th></tr></thead><tbody>${ls.map(s => `<tr${s.active ? '' : ' style="opacity:.5"'}>
-      <td><span class="who">${esc(s.name)}</span><div class="sub">${esc([s.cls, s.position].filter(Boolean).join(' · '))}${s.active ? '' : ' · nghỉ việc'}${s.start ? ' · từ ' + mShort(s.start) : ''}</div></td>
-      <td class="num">${fmt(s.salary)}</td>
+    <div class="panel"><table><thead><tr><th>Nhân sự</th><th class="num">Lương</th><th class="num hide-s">BHXH</th><th>Chấm công</th><th class="hide-s">Thanh toán</th><th></th></tr></thead><tbody>${ls.map(s => `<tr${s.active ? '' : ' style="opacity:.5"'}>
+      <td><span class="who">${esc(s.name)}</span><div class="sub">${esc([s.cls, s.position, s.workMode].filter(Boolean).join(' · '))}${s.active ? '' : ' · nghỉ việc'}${s.start ? ' · từ ' + mShort(s.start) : ''}</div></td>
+      <td class="num">${s.bhxhOnly ? '<span class="chip">chỉ đóng BHXH</span>' : fmt(s.salary)}</td>
+      <td class="num hide-s">${s.bhxh ? fmt(s.bhxh) : '<span class="mute">—</span>'}</td>
       <td>${s.attendance ? `<span class="badge b-acc">Có</span> <span class="sub">${esc(s.account || s.name)}</span>` : '<span class="mute">—</span>'}</td>
       <td class="hide-s sub">${esc([s.bank, s.payMethod].filter(Boolean).join(' · ')) || '—'}</td>
       <td style="text-align:right"><button class="btn ghost" data-edit="${esc(s.id)}">Sửa</button></td></tr>`).join('')}</tbody></table></div>
     <p class="hint">Thay đổi nhân sự áp dụng cho tháng chưa duyệt. Tháng đã duyệt / đã chốt giữ nguyên số liệu lúc duyệt.</p>`;
+}
+
+/* ---------- TA POD: tự điền lương thực nhận ---------- */
+function podClasses() {
+  const set = S.settings.podClasses;
+  if (Array.isArray(set) && set.length) return set;
+  return [...new Set(staffList().map(s => s.cls).filter(c => /^TA POD/i.test(c || '')))];
+}
+const isPod = l => podClasses().includes(l.cls);
+function vPod(allLines) {
+  const m = curM(), st = status(m), lk = st === 'paid', v = $('v-pod');
+  if (!m) { v.innerHTML = emptyMonth(); return; }
+  const cls = podClasses(), lines = allLines.filter(isPod);
+  const done = lines.filter(l => l.manual != null), sum = sumOf(lines);
+  let h = cards([
+    ['Nhân sự TA POD', lines.length, esc(cls.join(' · ')) || 'Chưa chọn class'],
+    ['Tổng lương cơ bản', fmt(sum('salary')), ''],
+    ['Thực nhận', fmt(sum('approved')), `chênh ${sgn(sum('approved') - sum('salary')) || '0'} so với lương`, 1],
+    ['Đã điền', `${done.length}/${lines.length}`, lines.length - done.length ? `Còn ${lines.length - done.length} người dùng lương cơ bản` : 'Đã điền đủ']]);
+  if (lk) h += `<div class="note ok">Tháng đã chốt thanh toán — số thực nhận TA POD đã khóa.</div>`;
+  else h += `<div class="note"><span>${st === 'draft' ? 'Có thể điền trước hoặc sau khi duyệt chấm công.' : 'Chấm công đã duyệt.'} Điền xong thì sang bước 3.</span><span class="sp"></span><a class="btn" href="#buoc-3">Sang bước 3: Bảng lương final →</a></div>`;
+  h += `<div class="bar"><span class="sub">Điền <b>lương thực nhận</b> của từng người (đã gồm KPI, thưởng, trừ). Để trống = nhận lương cơ bản. Số này chuyển thẳng sang Bước 3.</span><span class="sp"></span><button class="btn ghost" id="b-podcls">Chọn class</button><button class="btn ghost" id="b-copy-pod">Copy</button></div>
+    <div class="panel" data-live><table class="t1"><thead><tr><th>Nhân sự</th><th class="hide-s">Class</th><th class="num">Lương cơ bản</th><th class="num hl">Thực nhận tự điền</th><th class="num">Chênh</th><th class="hide-s">Ghi chú</th></tr></thead><tbody>` +
+    (lines.length ? lines.map(l => { const d = l.approved - l.salary; return `<tr data-id="${esc(l.id)}" class="row-pod">
+      <td><span class="who">${esc(l.name)}</span><div class="sub">${esc(l.position || '')}</div></td>
+      <td class="hide-s" style="white-space:nowrap">${esc(l.cls)}</td>
+      <td class="num mute">${fmt(l.salary)}</td>
+      <td class="num hl">${lk ? `<b>${fmt(l.approved)}</b>` : `<input class="cell-in r" data-f="manual" value="${l.manual != null ? fmt(l.manual) : ''}" inputmode="numeric" placeholder="${fmt(l.salary)}" aria-label="Thực nhận ${esc(l.name)}">`}</td>
+      <td class="num ${d < 0 ? 'neg' : d > 0 ? 'pos' : 'mute'}">${sgn(d) || '—'}</td>
+      <td class="hide-s">${lk ? `<span class="mute">${esc(l.podNote) || '—'}</span>` : `<input class="cell-in" data-f="podNote" value="${esc(l.podNote)}" placeholder="KPI, thưởng…" aria-label="Ghi chú ${esc(l.name)}">`}</td></tr>`; }).join('')
+      : `<tr><td colspan="6" class="mute" style="text-align:center;padding:30px">Không có nhân sự thuộc class đã chọn. Bấm "Chọn class".</td></tr>`) +
+    `<tr class="tot"><td>Tổng · ${lines.length} người</td><td class="hide-s"></td><td class="num">${fmt(sum('salary'))}</td><td class="num hl">${fmt(sum('approved'))}</td><td class="num">${sgn(sum('approved') - sum('salary')) || '—'}</td><td class="hide-s"></td></tr></tbody></table></div>
+    <p class="hint">Gõ số rồi bấm Tab hoặc click ra ngoài để lưu. Xóa trống ô để quay về lương cơ bản.</p>`;
+  v.innerHTML = h;
+}
+function copyPod() {
+  copyText([['Tên nhân sự', 'Class', 'Lương cơ bản', 'Thực nhận', 'Ghi chú'].join('\t'), ...monthLines(curM(), S.cur).filter(isPod).map(l => [l.name, l.cls, l.salary, l.approved, l.podNote].join('\t'))].join('\n'));
+}
+async function pickPodClasses() {
+  const all = [...new Set(staffList().map(s => s.cls).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi')), cur = podClasses();
+  const v = await dialog(`<h2>Class hiện ở trang TA POD</h2><p>Chọn những class được tự điền lương thực nhận.</p><div class="grid2">${all.map((c, i) => `<label class="chk"><input type="checkbox" value="${esc(c)}" ${cur.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('')}</div>`,
+    [{ t: 'Hủy', c: 'ghost' }, { t: 'Lưu', c: 'pri', get: d => [...d.querySelectorAll('input:checked')].map(i => i.value) }]);
+  if (v) Store.set('meta/settings', { ...S.settings, podClasses: v }).catch(fail);
+}
+
+/* ---------- BHXH ---------- */
+function vBhxh() {
+  const m = curM(), v = $('v-bhxh');
+  const lines = monthLines(m, S.cur), rows = bhxhRows(m, S.cur, lines), tot = rows.reduce((a, l) => a + l.bhxh, 0);
+  const lv = {}; rows.forEach(l => { lv[l.bhxh] = (lv[l.bhxh] || 0) + 1; });
+  const no = lines.filter(l => !(l.bhxh > 0)).length;
+  let h = cards([['Người đóng BHXH', rows.length, `${no} người trong bảng lương không đóng`], ['Tổng lương đóng BHXH', fmt(tot), mLabel(S.cur), 1],
+    ['Các mức đóng', Object.keys(lv).length, Object.entries(lv).sort((a, b) => a[0] - b[0]).map(([k, n]) => `${fmt(k)} × ${n}`).join(' · ')],
+    ['Chỉ đóng BHXH', rows.filter(l => l.bhxhOnly).length, 'không nhận lương qua bảng này']]);
+  if (m && m.snapshot) h += `<div class="note ok">Danh sách BHXH được chốt cùng lúc duyệt chấm công (${esc(m.snapshot.approvedAt)}).</div>`;
+  h += `<div class="bar"><span class="sub">Lương đóng BHXH lấy theo hồ sơ từng nhân sự. Sửa ở tab Nhân sự (ô "Lương đóng BHXH").</span><span class="sp"></span><button class="btn ghost" id="b-copy-bhxh">Copy</button></div>
+    <div class="panel"><table><thead><tr><th>Nhân sự</th><th class="hide-s">Hình thức</th><th class="num">Lương thực nhận</th><th class="num">Lương đóng BHXH</th><th></th></tr></thead><tbody>` +
+    rows.map(l => `<tr><td><span class="who">${esc(l.name)}</span><div class="sub">${esc([l.cls, l.position].filter(Boolean).join(' · '))}</div></td>
+      <td class="hide-s">${l.workMode ? `<span class="badge ${l.workMode === 'Remote' ? 'b-acc' : 'b-mute'}">${esc(l.workMode)}</span>` : '<span class="mute">—</span>'}</td>
+      <td class="num">${l.bhxhOnly ? '<span class="chip">chỉ đóng BHXH</span>' : fmt(l.approved)}</td><td class="num"><b>${fmt(l.bhxh)}</b></td>
+      <td style="text-align:right">${S.staff.has(l.id) ? `<button class="btn ghost" data-edit="${esc(l.id)}">Sửa</button>` : ''}</td></tr>`).join('') +
+    `<tr class="tot"><td>Tổng · ${rows.length} người</td><td class="hide-s"></td><td></td><td class="num">${fmt(tot)}</td><td></td></tr></tbody></table></div>`;
+  v.innerHTML = h;
+}
+function copyBhxh() {
+  const m = curM(), rows = bhxhRows(m, S.cur, monthLines(m, S.cur));
+  copyText([['Tên nhân sự', 'Class', 'Hình thức', 'Lương thực nhận', 'Lương đóng BHXH'].join('\t'), ...rows.map(l => [l.name, l.cls, l.workMode, l.bhxhOnly ? '' : l.approved, l.bhxh].join('\t'))].join('\n'));
 }
 
 /* ---------- Lịch sử ---------- */
@@ -376,17 +479,21 @@ function vHist() {
 }
 
 /* ---------- Vẽ lại ---------- */
-const VIEWS = { 'buoc-1': 'v-buoc-1', 'buoc-2': 'v-buoc-2', lich: 'v-lich', 'nhan-su': 'v-nhan-su', 'lich-su': 'v-lich-su', rule: 'v-rule' };
+const VIEWS = { 'buoc-1': 'v-buoc-1', 'buoc-2': 'v-pod', 'buoc-3': 'v-final', lich: 'v-lich', bhxh: 'v-bhxh', 'nhan-su': 'v-nhan-su', 'lich-su': 'v-lich-su', rule: 'v-rule' };
+const EXTRA = { lich: 'Lịch chấm công', bhxh: 'BHXH', 'nhan-su': 'Nhân sự', 'lich-su': 'Lịch sử tháng', rule: 'Rule tính lương' };
 function render() {
   const ae = document.activeElement;
   if (!S.force && ae && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && !/checkbox|radio/.test(ae.type))) && ae.closest('[data-live]')) { S.pend = true; return; }
   S.force = false; S.pend = false;
   for (const k in VIEWS) $(VIEWS[k]).hidden = k !== S.view;
+  const ex = EXTRA[S.view]; $('steps').hidden = !!ex; $('crumb').hidden = !ex; if (ex) $('crumb-t').textContent = ex;
+  for (const a of document.querySelectorAll('#menu a')) a.classList.toggle('on', a.getAttribute('href') === '#' + S.view);
   if (!S.ready) return;
   $('load').hidden = true;
+  if (isLocked()) { for (const k in VIEWS) $(VIEWS[k]).innerHTML = k === 'rule' ? $(VIEWS[k]).innerHTML : ''; return; }
   const lines = monthLines(curM(), S.cur);
   renderTop(lines);
-  ({ 'buoc-1': () => vStep1(lines), 'buoc-2': () => vStep2(lines), lich: vCal, 'nhan-su': vStaff, 'lich-su': vHist }[S.view] || (() => {}))();
+  ({ 'buoc-1': () => vStep1(lines), 'buoc-2': () => vPod(lines), 'buoc-3': () => vStep2(lines), lich: vCal, bhxh: vBhxh, 'nhan-su': vStaff, 'lich-su': vHist }[S.view] || (() => {}))();
   $('cls-list').innerHTML = [...new Set(staffList().map(s => s.cls).filter(Boolean))].map(c => `<option>${esc(c)}</option>`).join('');
   if (!$('ov-det').hidden && S.detId) openDetail(S.detId);
 }
@@ -416,7 +523,7 @@ function openStaff(id, pre) {
   const set = (k, v) => $(k).value = v ?? '';
   set('f-name', s.name); set('f-salary', s.salary ? fmt(s.salary) : ''); set('f-cls', s.cls); set('f-pos', s.position); set('f-bhxh', s.bhxh ? fmt(s.bhxh) : '');
   set('f-start', s.start || (id ? '' : S.cur)); $('f-att').checked = !!s.attendance; set('f-acc', s.account); $('f-active').checked = s.active !== false;
-  set('f-recv', s.recvName); set('f-bankno', s.bankNo); set('f-bank', s.bank); set('f-method', s.payMethod);
+  set('f-mode', s.workMode); $('f-bonly').checked = !!s.bhxhOnly; set('f-recv', s.recvName); set('f-bankno', s.bankNo); set('f-bank', s.bank); set('f-method', s.payMethod);
   $('ov-staff').hidden = false; $('f-name').focus();
 }
 $('f-cancel').onclick = () => $('ov-staff').hidden = true;
@@ -424,8 +531,10 @@ $('f-staff').onsubmit = async e => {
   e.preventDefault();
   const old = editId ? S.staff.get(editId) : null, g = k => $(k).value.trim();
   const d = { ...(old || {}), name: g('f-name'), salary: pnum(g('f-salary')), cls: g('f-cls'), position: g('f-pos'), bhxh: pnum(g('f-bhxh')), start: g('f-start'), attendance: $('f-att').checked, account: g('f-acc'),
-    active: $('f-active').checked, recvName: g('f-recv'), bankNo: g('f-bankno'), bank: g('f-bank'), payMethod: g('f-method') };
+    active: $('f-active').checked, workMode: g('f-mode'), bhxhOnly: $('f-bonly').checked, recvName: g('f-recv'), bankNo: g('f-bankno'), bank: g('f-bank'), payMethod: g('f-method') };
   delete d.id; if (!d.name) return;
+  if (!d.bhxhOnly && !d.salary) return toast('Nhập lương, hoặc tick "Chỉ đóng BHXH"');
+  if (d.bhxhOnly && !d.bhxh) return toast('Người chỉ đóng BHXH cần có Lương đóng BHXH');
   if (!old) d.order = Math.max(0, ...[...S.staff.values()].map(s => s.order || 0)) + 1;
   const id = editId || ('s' + Date.now().toString(36));
   $('ov-staff').hidden = true;
@@ -448,8 +557,14 @@ function openSettings() {
   const c = Store.conn() || {};
   $('gas-url').value = c.url || ''; $('gas-key').value = c.key || ''; $('gas-push').checked = false;
   $('conn-now').textContent = 'Đang lưu ở: ' + Store.label + (Store.mode === 'local' ? ' (chỉ máy & trình duyệt này thấy dữ liệu)' : Store.mode === 'gas' ? ' (cả team dùng chung)' : '');
+  $('pass-now').textContent = S.settings.passHash ? 'Đang bật mật khẩu. Ai mở web cũng phải nhập mật khẩu.' : 'Chưa đặt mật khẩu: ai có link là vào được.';
+  $('pass-new').value = ''; $('pass-new2').value = ''; $('pass-off').hidden = !S.settings.passHash;
   $('ov-set').hidden = false;
 }
+const menuOpen = o => { $('menu').hidden = !o; $('btn-menu').setAttribute('aria-expanded', o ? 'true' : 'false'); };
+$('btn-menu').onclick = e => { e.stopPropagation(); menuOpen($('menu').hidden); };
+$('menu').addEventListener('click', () => menuOpen(false));
+document.addEventListener('click', e => { if (!e.target.closest('.menu-wrap')) menuOpen(false); });
 $('btn-settings').onclick = openSettings;
 $('set-close').onclick = () => $('ov-set').hidden = true;
 $('swatches').onclick = e => { const b = e.target.closest('[data-accent]'); if (b) applyTheme({ ...theme(), accent: b.dataset.accent }); };
@@ -470,6 +585,34 @@ $('gas-off').onclick = async () => {
   if (!(await dialog('<h2>Chuyển về lưu trên trình duyệt này?</h2><p>Dữ liệu đang thấy sẽ được chép vào trình duyệt này. Dữ liệu trên Google Sheet không bị xóa.</p>', [{ t: 'Hủy', c: 'ghost' }, { t: 'Chuyển', c: 'pri', v: true }]))) return;
   await Store.switchTo({ mode: 'local' }, true); $('ov-set').hidden = true; rerender(); toast('Đang lưu trên trình duyệt này');
 };
+$('lock-form').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    const h = await hashPass($('lock-pass').value, S.settings.passSalt || '');
+    if (h !== S.settings.passHash) { $('lock-err').textContent = 'Sai mật khẩu'; $('lock-pass').select(); return; }
+    try { sessionStorage.setItem(UNLOCK_KEY, h); if ($('lock-remember').checked) localStorage.setItem(UNLOCK_KEY, h); } catch (err) {}
+    $('lock-pass').value = ''; showLock(); rerender();
+  } catch (err) { $('lock-err').textContent = err.message; }
+};
+$('pass-set').onclick = async () => {
+  const p = $('pass-new').value, p2 = $('pass-new2').value;
+  if (p.length < 6) return toast('Mật khẩu cần ít nhất 6 ký tự');
+  if (p !== p2) return toast('Hai lần nhập không khớp');
+  try {
+    const salt = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
+    const h = await hashPass(p, salt);
+    try { sessionStorage.setItem(UNLOCK_KEY, h); } catch (err) {}
+    await Store.set('meta/settings', { ...S.settings, passHash: h, passSalt: salt });
+    $('ov-set').hidden = true; toast('Đã đặt mật khẩu');
+  } catch (err) { fail(err); }
+};
+$('pass-off').onclick = async () => {
+  if (!(await dialog('<h2>Gỡ mật khẩu?</h2><p>Sau khi gỡ, ai có link web cũng vào được (vẫn cần KEY nếu dữ liệu lưu ở Google Sheet).</p>', [{ t: 'Hủy', c: 'ghost' }, { t: 'Gỡ mật khẩu', c: 'danger', v: true }]))) return;
+  const st = { ...S.settings }; delete st.passHash; delete st.passSalt;
+  try { localStorage.removeItem(UNLOCK_KEY); sessionStorage.removeItem(UNLOCK_KEY); } catch (err) {}
+  await Store.set('meta/settings', st).then(() => { $('ov-set').hidden = true; toast('Đã gỡ mật khẩu'); }, fail);
+};
+$('btn-lock').onclick = () => { try { sessionStorage.removeItem(UNLOCK_KEY); localStorage.removeItem(UNLOCK_KEY); } catch (err) {} showLock(); rerender(); };
 $('b-backup').onclick = backup;
 $('b-restore').onclick = () => $('restore-in').click();
 
@@ -498,18 +641,21 @@ document.addEventListener('click', async e => {
     cur.has(i) ? cur.delete(i) : cur.add(i); return saveLine(id, { waived: [...cur] });
   }
   const act = { 'b-add': () => openStaff(null), 'e-imp': () => $('btn-import').click(), 'e-new': () => ensureMonth().then(rerender, fail), 'b-appr': approve, 'b-unappr': unapprove, 'b-paid': markPaid,
-    'b-xlsx': exportXlsx, 'b-copy': copyFull, 'b-copy1': copyAtt, 'd-close': () => { S.detId = null; $('ov-det').hidden = true; },
+    'b-xlsx': exportXlsx, 'b-copy': copyFull, 'b-copy1': copyAtt, 'b-copy-bhxh': copyBhxh, 'b-copy-pod': copyPod, 'b-podcls': pickPodClasses, 'd-close': () => { S.detId = null; $('ov-det').hidden = true; },
     'm-prev': () => { S.cur = shiftMonth(S.cur, -1); S.open.clear(); rerender(); }, 'm-next': () => { S.cur = shiftMonth(S.cur, 1); S.open.clear(); rerender(); } }[t.id];
   if (act) act();
 });
 document.addEventListener('change', e => {
   const t = e.target;
   if (['f1', 'f2', 'c2'].includes(t.id)) { S[t.id] = t.value; return rerender(); }
+  if (t.id === 'ok-all') { const ids = monthLines(curM(), S.cur).filter(l => l.attendance).map(l => l.id); (async () => { try { await ensureMonth(); await Store.update(mpath(), { lines: Object.fromEntries(ids.map(id => [id, { ok: t.checked }])) }); } catch (e) { fail(e); } })(); return; }
   if (t.id === 'm-pick') { if (t.value) { S.cur = t.value; S.open.clear(); rerender(); } return; }
   const f = t.dataset.f; if (!f) return;
-  const id = t.dataset.id2 || (t.closest('tr.row') && t.closest('tr.row').dataset.id); if (!id) return;
+  const tr = t.closest('tr[data-id]'); const id = t.dataset.id2 || (tr && tr.dataset.id); if (!id) return;
+  if (f === 'manual') { const raw = t.value.trim(); return saveLine(id, { manual: raw === '' ? null : pnum(raw) }); }
   if (f === 'adjust') { const n = pnum(t.value); return saveLine(id, { adjust: n }); }
   if (f === 'paid') return saveLine(id, { paid: t.checked });
+  if (f === 'ok') return saveLine(id, { ok: t.checked });
   return saveLine(id, { [f]: t.value.trim() });
 });
 document.addEventListener('input', e => {
@@ -521,6 +667,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
+  if (!$('menu').hidden) return menuOpen(false);
   for (const o of ['ov-dlg', 'ov-det', 'ov-staff', 'ov-paste', 'ov-set']) if (!$(o).hidden) { $(o).hidden = true; if (o === 'ov-det') S.detId = null; break; }
 });
 for (const o of ['ov-det', 'ov-set', 'ov-staff', 'ov-paste']) $(o).addEventListener('click', e => { if (e.target.id === o) { $(o).hidden = true; if (o === 'ov-det') S.detId = null; } });
@@ -541,6 +688,7 @@ S.cur = shiftMonth(new Date().getFullYear() + '-' + pad(new Date().getMonth() + 
 route();
 Store.start().then(() => {
   S.ready = true;
+  showLock();
   const latest = [...S.months.keys()].sort().pop();
   if (latest && !S.months.has(S.cur)) S.cur = latest;
   rerender();
