@@ -216,3 +216,16 @@ tr.okd td:first-child{box-shadow:inset 3px 0 0 var(--grn)}
 .lock-card{background:var(--paper);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow);padding:32px 28px;width:min(360px,100%);text-align:center;display:grid;gap:8px;justify-items:center}
 .lock-card .brand{justify-content:center}
 body.is-locked main,body.is-locked .top .wrap>*:not(.brand){visibility:hidden}
+
+/* Bước 3: độ rộng cột cố định cho đều */
+.t3{table-layout:fixed;min-width:860px}
+.t3 col.w-name{width:24%}.t3 col.w-amt{width:13%}.t3 col.w-bank{width:17%}.t3 col.w-via{width:15%}.t3 col.w-pay{width:13%}.t3 col.w-tid{width:14%}.t3 col.w-chev{width:44px}
+.t3 th,.t3 td{padding:14px 14px}
+.t3 td:nth-child(2){padding-right:28px}
+.t3 .who,.t3 td .sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.t3 select.via{width:100%;min-height:36px;padding:5px 8px;font-size:14px;border-radius:9px}
+.t3 select.via.empty{color:var(--mute);border-style:dashed}
+.t3 input.tid{border-color:var(--line);background:var(--paper);font-size:14px}
+.t3 input.tid::placeholder{color:var(--mute);opacity:.8}
+.t3 .pay{white-space:nowrap}
+@media(max-width:700px){.t3{min-width:0;table-layout:auto}.t3 col.w-name{width:38%}.t3 col.w-amt{width:24%}.t3 col.w-via{width:20%}.t3 col.w-pay{width:18%}}
