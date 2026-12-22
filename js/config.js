@@ -7,5 +7,5 @@
    KHÔNG dán mật khẩu / KEY vào file này.
    ========================================================= */
 window.SALARY_CONFIG = {
-  gasUrl: ''
+  gasUrl: 'https://script.google.com/macros/s/AKfycbxtGozPZOvMz7m3r0Z1W9yUgNXSj1W3v7Muuzsik364NLU0PfqHCutsB_TwS-7oCucn/exec'
 };
