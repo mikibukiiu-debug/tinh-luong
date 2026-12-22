@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="vi" data-accent="hong" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tính lương</title>
+<meta name="claude:search" content="Web tính lương theo tháng hai bước: duyệt chấm công từ report thô với rule trừ nghỉ không báo, đi muộn, thiếu clock in/out; rồi bảng lương có số tài khoản và đánh dấu thanh toán. Chọn được màu chủ đề hồng, xanh, tím, cam và chế độ sáng tối. Lưu dữ liệu trong trình duyệt hoặc Google Sheet.">
+<script>
+/* Áp màu chủ đề trước khi trang hiện ra để không bị nháy màu */
+(function(){try{var t=JSON.parse(localStorage.getItem('payroll-theme')||'{}');var r=document.documentElement;
+r.dataset.accent=t.accent||'hong';var m=t.mode||'auto';r.dataset.mode=m==='auto'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):m;
+var h=r.getAttribute('data-theme');if(h==='dark'||h==='light')r.dataset.mode=h}catch(e){}})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="top">
+ <div class="wrap">
+  <div class="brand"><i>₫</i>Tính lương</div>
+  <div class="month">
+   <button class="btn ghost" id="m-prev" aria-label="Tháng trước">‹</button>
+   <label for="m-pick"><span id="m-label">—</span><input type="month" id="m-pick" aria-label="Chọn tháng"></label>
+   <button class="btn ghost" id="m-next" aria-label="Tháng sau">›</button>
+  </div>
+  <button class="btn pri" id="btn-import">Import chấm công</button>
+  <button class="btn icon ghost" id="btn-settings" aria-label="Cài đặt" title="Cài đặt">⚙</button>
+ </div>
+</header>
+
+<main class="wrap" style="padding-bottom:80px">
+ <nav class="steps" id="steps">
+  <a class="step" href="#buoc-1" id="st1"><span class="n">1</span><div><b>Duyệt chấm công</b><span id="st1-t">—</span></div></a>
+  <a class="step" href="#buoc-2" id="st2"><span class="n">2</span><div><b>Bảng lương &amp; thanh toán</b><span id="st2-t">—</span></div></a>
+ </nav>
+ <nav class="tabs" id="tabs">
+  <a href="#lich">Lịch chấm công</a><a href="#nhan-su">Nhân sự</a><a href="#lich-su">Lịch sử</a><a href="#rule">Rule</a>
+ </nav>
+
+ <div id="load" class="note">Đang tải dữ liệu…</div>
+ <section id="v-buoc-1" hidden></section>
+ <section id="v-buoc-2" hidden></section>
+ <section id="v-lich" hidden></section>
+ <section id="v-nhan-su" hidden></section>
+ <section id="v-lich-su" hidden></section>
+ <section id="v-rule" hidden>
+  <div class="panel"><table>
+   <thead><tr><th>Trường hợp</th><th>Nhận diện trong report</th><th>Cách tính</th></tr></thead>
+   <tbody>
+    <tr><td><b>Nghỉ có báo</b></td><td class="mute">Có "all day long" (Out-of-office)</td><td>Không trừ</td></tr>
+    <tr><td><b>Nghỉ không báo</b></td><td class="mute">Cả giờ vào và giờ ra đều "No record"</td><td>Trừ 1 ngày = Lương / 28</td></tr>
+    <tr><td><b>Đi muộn quá 10 phút</b></td><td class="mute">"Late in X min" với X &gt; 10</td><td>Lương / 28 / 8 / 60 × X phút</td></tr>
+    <tr><td><b>Thiếu clock in</b></td><td class="mute">"No record" ở giờ vào</td><td>Trừ 50,000</td></tr>
+    <tr><td><b>Thiếu clock out</b></td><td class="mute">"No record" ở giờ ra</td><td>Trừ 50,000 (cộng thêm phần đi muộn nếu có)</td></tr>
+    <tr><td><b>Đúng giờ / remote / sửa chấm công</b></td><td class="mute">"Regular" hoặc "Out-of-office" cả hai lần</td><td>Không trừ</td></tr>
+    <tr><td><b>Ngày nghỉ</b></td><td class="mute">"Break(-,-)"</td><td>Không trừ</td></tr>
+    <tr><td><b>Cần kiểm tra</b></td><td class="mute">Mẫu không khớp rule nào</td><td>Không trừ, đánh dấu để xem tay</td></tr>
+   </tbody></table></div>
+  <p class="hint">Mỗi khoản làm tròn tới đồng rồi mới cộng. Ca làm: 8h–17h30, Remote 8h–17h30, ca tối 13h–22h, ca đêm 13h30–4h; report đã tính sẵn số phút muộn theo ca.</p>
+  <div class="panel" style="margin-top:18px;padding:18px 20px">
+   <h3 style="font-size:15px;margin-bottom:8px">Quy trình mỗi tháng</h3>
+   <ol style="margin:0;padding-left:20px;color:var(--ink2)">
+    <li><b>Import chấm công</b> (file .xlsx/.csv từ máy chấm công, hoặc dán).</li>
+    <li><b>Bước 1:</b> kiểm tra khoản trừ, nhập thưởng / KPI / ứng / giảm trừ ở cột Điều chỉnh, bỏ trừ ngày nếu được duyệt → <b>Duyệt chấm công</b>.</li>
+    <li><b>Bước 2:</b> Thực nhận lấy từ bước 1 → chuyển khoản, tick Đã trả, ghi Trans ID → <b>Chốt thanh toán</b>. Tháng đã chốt được lưu vĩnh viễn, không sửa và không xóa.</li>
+   </ol>
+  </div>
+ </section>
+</main>
+
+<!-- Hộp thoại nhân sự -->
+<div class="ov" id="ov-staff" hidden>
+ <form class="dlg" id="f-staff">
+  <h2 id="f-title">Nhân sự</h2>
+  <div class="grid2">
+   <div class="fld"><label for="f-name">Tên nhân sự</label><input id="f-name" required></div>
+   <div class="fld"><label for="f-salary">Lương</label><input id="f-salary" inputmode="numeric" required></div>
+   <div class="fld"><label for="f-cls">Class</label><input id="f-cls" list="cls-list"></div>
+   <div class="fld"><label for="f-pos">Vị trí</label><input id="f-pos"></div>
+   <div class="fld"><label for="f-bhxh">Lương đóng BHXH</label><input id="f-bhxh" inputmode="numeric"></div>
+   <div class="fld"><label for="f-start">Làm từ tháng</label><input id="f-start" type="month"></div>
+  </div>
+  <div class="sec"><h3>Chấm công</h3>
+   <div class="grid2">
+    <label class="chk"><input type="checkbox" id="f-att">Có chấm công (trừ lương theo report)</label>
+    <div class="fld"><label for="f-acc">Tên account trong report</label><input id="f-acc" placeholder="VD: mikibukiiu"></div>
+   </div>
+  </div>
+  <div class="sec"><h3>Thanh toán</h3>
+   <div class="grid2">
+    <div class="fld"><label for="f-recv">Tên người nhận</label><input id="f-recv"></div>
+    <div class="fld"><label for="f-bankno">Số tài khoản</label><input id="f-bankno"></div>
+    <div class="fld"><label for="f-bank">Ngân hàng</label><input id="f-bank"></div>
+    <div class="fld"><label for="f-method">Phương thức TT</label><input id="f-method" list="pm-list"></div>
+   </div>
+  </div>
+  <label class="chk" style="margin-top:10px"><input type="checkbox" id="f-active" checked>Đang làm việc</label>
+  <datalist id="cls-list"></datalist><datalist id="pm-list"><option>Bank ACB</option><option>TA bank</option></datalist>
+  <div class="acts"><button type="button" class="btn ghost" id="f-cancel">Hủy</button><button class="btn pri" type="submit">Lưu</button></div>
+ </form>
+</div>
+
+<!-- Hộp thoại cài đặt -->
+<div class="ov" id="ov-set" hidden>
+ <div class="dlg">
+  <h2>Cài đặt</h2>
+  <h3 style="font-size:14.5px;margin:14px 0 10px">Màu chủ đề</h3>
+  <div class="swatches" id="swatches"></div>
+  <h3 style="font-size:14.5px;margin:18px 0 10px">Giao diện</h3>
+  <div class="seg" id="modes"><button data-mode="light">Sáng</button><button data-mode="dark">Tối</button><button data-mode="auto">Theo máy</button></div>
+  <div class="sec">
+   <h3>Lưu trữ dữ liệu</h3>
+   <p class="sub" id="conn-now" style="margin-bottom:10px"></p>
+   <div class="fld"><label for="gas-url">URL Apps Script (Google Sheet)</label><input id="gas-url" placeholder="https://script.google.com/macros/s/…/exec"></div>
+   <div class="fld" style="margin-top:10px"><label for="gas-key">Mật khẩu (KEY trong Apps Script)</label><input id="gas-key" type="password" autocomplete="off"></div>
+   <label class="chk"><input type="checkbox" id="gas-push">Đẩy dữ liệu đang có trên trình duyệt này lên Google Sheet</label>
+   <div class="bar" style="margin-top:6px"><button class="btn pri" id="gas-connect">Kết nối Google Sheet</button><button class="btn ghost" id="gas-off">Dùng trình duyệt này</button></div>
+  </div>
+  <div class="sec">
+   <h3>Sao lưu</h3>
+   <div class="bar"><button class="btn" id="b-backup">Tải file sao lưu (.json)</button><button class="btn" id="b-restore">Khôi phục từ file</button></div>
+  </div>
+  <div class="acts"><button class="btn" id="set-close">Đóng</button></div>
+ </div>
+</div>
+
+<div class="ov" id="ov-dlg" hidden><div class="dlg" id="dlg"></div></div>
+<div class="ov" id="ov-det" hidden><div class="dlg wide" id="det"></div></div>
+<div class="ov" id="ov-paste" hidden>
+ <div class="dlg wide">
+  <h2>Dán report chấm công</h2>
+  <p>Copy toàn bộ report (cả 2 dòng tiêu đề) rồi dán vào ô dưới.</p>
+  <textarea id="paste-in" rows="10" style="width:100%"></textarea>
+  <div class="acts"><button class="btn ghost" id="paste-cancel">Hủy</button><button class="btn pri" id="paste-ok">Import</button></div>
+ </div>
+</div>
+<input type="file" id="file-in" accept=".xlsx,.xls,.csv" hidden>
+<input type="file" id="restore-in" accept=".json" hidden>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/store.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

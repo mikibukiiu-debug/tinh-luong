@@ -1,0 +1,4 @@
+# Không đưa dữ liệu lương lên GitHub
+*.json
+!package.json
+.DS_Store

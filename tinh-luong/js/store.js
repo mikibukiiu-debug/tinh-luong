@@ -1,0 +1,160 @@
+/* =========================================================================
+   LƯU TRỮ DỮ LIỆU
+   Dữ liệu là các "document" JSON theo đường dẫn:
+     staff/<id>        – một nhân sự
+     months/<YYYY-MM>  – một tháng lương (report, điều chỉnh, duyệt, thanh toán)
+     meta/settings     – cài đặt chung
+   Có 3 chế độ:
+     local  – lưu trong trình duyệt này (mặc định khi mở file / GitHub Pages)
+     gas    – lưu vào Google Sheet qua Apps Script (cả team dùng chung)
+     claude – khi chạy bên trong Claude (artifact)
+   ========================================================================= */
+(function () {
+  const CONN_KEY = 'payroll-conn-v1';
+  const LOCAL_KEY = 'payroll-db-v1';
+  const clone = o => (o == null ? o : JSON.parse(JSON.stringify(o)));
+  function merge(a, b) {
+    for (const k in b) {
+      const v = b[k];
+      if (v && typeof v === 'object' && !Array.isArray(v) && a[k] && typeof a[k] === 'object' && !Array.isArray(a[k])) merge(a[k], v);
+      else a[k] = clone(v);
+    }
+    return a;
+  }
+
+  let data = {};            // path -> document
+  let listeners = [];
+  let backend = null;
+  const emit = () => listeners.forEach(f => f(data));
+
+  function getConn() {
+    try { return JSON.parse(localStorage.getItem(CONN_KEY) || 'null'); } catch (e) { return null; }
+  }
+  function setConn(c) {
+    try { c ? localStorage.setItem(CONN_KEY, JSON.stringify(c)) : localStorage.removeItem(CONN_KEY); } catch (e) {}
+  }
+
+  /* ---------- 1. Trình duyệt (localStorage) ---------- */
+  const local = {
+    name: 'local', label: 'Trình duyệt này',
+    async start() {
+      try { data = JSON.parse(localStorage.getItem(LOCAL_KEY) || '{}'); } catch (e) { data = {}; }
+      emit();
+    },
+    persist() { try { localStorage.setItem(LOCAL_KEY, JSON.stringify(data)); } catch (e) { throw new Error('Trình duyệt hết dung lượng lưu trữ'); } },
+    async set(p, d) { data[p] = clone(d); this.persist(); emit(); },
+    async update(p, d) { if (!data[p]) throw new Error('Không tìm thấy ' + p); merge(data[p], d); this.persist(); emit(); },
+    async remove(p) { delete data[p]; this.persist(); emit(); }
+  };
+
+  /* ---------- 2. Google Sheet qua Apps Script ---------- */
+  function makeGas(url, key) {
+    let pending = 0, timer = null;
+    async function call(body) {
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ key, ...body }) });
+      const j = await r.json();
+      if (j.error) throw new Error(j.error);
+      return j;
+    }
+    async function pull() {
+      if (pending) return;
+      const r = await fetch(url + (url.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(key) + '&t=' + Date.now());
+      const j = await r.json();
+      if (j.error) throw new Error(j.error);
+      if (pending) return;
+      data = j.docs || {};
+      emit();
+    }
+    async function write(fn) {
+      pending++;
+      try { return await fn(); } finally { pending--; }
+    }
+    return {
+      name: 'gas', label: 'Google Sheet',
+      async start() { await pull(); timer = setInterval(() => pull().catch(() => {}), 20000); },
+      stop() { clearInterval(timer); },
+      pull,
+      async set(p, d) { data[p] = clone(d); emit(); await write(() => call({ op: 'set', path: p, data: d })); },
+      async update(p, d) { if (!data[p]) throw new Error('Không tìm thấy ' + p); merge(data[p], d); emit(); await write(() => call({ op: 'update', path: p, data: d })); },
+      async remove(p) { delete data[p]; emit(); await write(() => call({ op: 'delete', path: p })); },
+      async bulk(docs) { await write(() => call({ op: 'bulk', docs })); await pull(); }
+    };
+  }
+
+  /* ---------- 3. Bên trong Claude ---------- */
+  const claudeBackend = {
+    name: 'claude', label: 'Claude',
+    db: null,
+    async start() {
+      const db = await window.claude.use('db');
+      if (!db) throw new Error('Cần đăng nhập Claude để đọc dữ liệu');
+      this.db = db;
+      const put = (prefix, snap) => {
+        for (const k of Object.keys(data)) if (k.startsWith(prefix + '/')) delete data[k];
+        snap.docs.forEach(d => { data[prefix + '/' + d.id] = d.data(); });
+        emit();
+      };
+      await new Promise(res => {
+        let n = 0; const done = () => { if (++n === 2) res(); };
+        db.collection('staff').onSnapshot(s => { put('staff', s); if (!s.metadata.fromCache || s.size) done(); }, done);
+        db.collection('months').onSnapshot(s => { put('months', s); if (!s.metadata.fromCache || s.size) done(); }, done);
+        db.doc('meta/settings').onSnapshot(s => { if (s.exists) data['meta/settings'] = s.data(); else delete data['meta/settings']; emit(); }, () => {});
+        setTimeout(res, 10000);
+      });
+    },
+    async set(p, d) { await this.db.doc(p).set(clone(d)); },
+    async update(p, d) { await this.db.doc(p).update(clone(d)); },
+    async remove(p) { await this.db.doc(p).delete(); }
+  };
+
+  /* ---------- Hàng đợi: mỗi document ghi lần lượt ---------- */
+  const chains = {};
+  const queue = (p, fn) => (chains[p] = (chains[p] || Promise.resolve()).then(fn, fn));
+
+  window.Store = {
+    get mode() { return backend ? backend.name : null; },
+    get label() { return backend ? backend.label : ''; },
+    get data() { return data; },
+    conn: getConn,
+    onChange(f) { listeners.push(f); },
+    async start() {
+      const c = getConn();
+      if (c && c.mode === 'gas' && c.url) backend = makeGas(c.url, c.key || '');
+      else if (c && c.mode === 'local') backend = local;
+      else if (window.claude && window.claude.use) backend = claudeBackend;
+      else backend = local;
+      await backend.start();
+    },
+    set: (p, d) => queue(p, () => backend.set(p, d)),
+    update: (p, d) => queue(p, () => backend.update(p, d)),
+    remove: (p) => queue(p, () => backend.remove(p)),
+    async refresh() { if (backend.pull) await backend.pull(); },
+    /* Thử kết nối Google Sheet, trả về số document đang có ở Sheet */
+    async testGas(url, key) {
+      const g = makeGas(url, key);
+      const r = await fetch(url + (url.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(key) + '&t=' + Date.now());
+      const j = await r.json();
+      if (j.error) throw new Error(j.error === 'unauthorized' ? 'Sai mật khẩu (KEY)' : j.error);
+      return Object.keys(j.docs || {}).length;
+    },
+    /* Chuyển sang chế độ mới; nếu pushCurrent = true thì đẩy dữ liệu hiện có lên Sheet */
+    async switchTo(c, pushCurrent) {
+      const current = clone(data);
+      if (backend && backend.stop) backend.stop();
+      setConn(c);
+      if (c && c.mode === 'gas') {
+        backend = makeGas(c.url, c.key);
+        if (pushCurrent && Object.keys(current).length) await backend.bulk(current);
+      } else if (c && c.mode === 'local') {
+        backend = local;
+        if (pushCurrent) { data = current; local.persist(); }
+      } else backend = (window.claude && window.claude.use) ? claudeBackend : local;
+      await backend.start();
+    },
+    /* Ghi nhiều document một lúc (khôi phục sao lưu) */
+    async bulk(docs) {
+      if (backend.bulk) return backend.bulk(docs);
+      for (const [p, d] of Object.entries(docs)) await this.set(p, d);
+    }
+  };
+})();
