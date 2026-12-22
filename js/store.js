@@ -28,11 +28,18 @@
   const emit = () => listeners.forEach(f => f(data));
 
   function getConn() {
-    try { return JSON.parse(localStorage.getItem(CONN_KEY) || 'null'); } catch (e) { return null; }
+    try { return JSON.parse(sessionStorage.getItem(CONN_KEY) || localStorage.getItem(CONN_KEY) || 'null'); } catch (e) { return null; }
   }
-  function setConn(c) {
-    try { c ? localStorage.setItem(CONN_KEY, JSON.stringify(c)) : localStorage.removeItem(CONN_KEY); } catch (e) {}
+  /* remember = false: chỉ nhớ tới khi đóng tab */
+  function setConn(c, remember = true) {
+    try {
+      localStorage.removeItem(CONN_KEY); sessionStorage.removeItem(CONN_KEY);
+      if (c) (remember ? localStorage : sessionStorage).setItem(CONN_KEY, JSON.stringify(c));
+    } catch (e) {}
   }
+  /* URL Apps Script gắn sẵn trong js/config.js (nếu có) */
+  const sheetUrl = () => ((window.SALARY_CONFIG && window.SALARY_CONFIG.gasUrl) || '').trim();
+  function localDocs() { try { return JSON.parse(localStorage.getItem(LOCAL_KEY) || '{}'); } catch (e) { return {}; } }
 
   /* ---------- 1. Trình duyệt (localStorage) ---------- */
   const local = {
@@ -116,10 +123,25 @@
     get label() { return backend ? backend.label : ''; },
     get data() { return data; },
     conn: getConn,
+    sheetUrl,
     onChange(f) { listeners.push(f); },
+    /* Web có gắn sẵn Google Sheet nhưng máy này chưa đăng nhập */
+    needsLogin() { const u = sheetUrl(), c = getConn(); return !!u && !(c && c.mode === 'gas' && c.url === u && c.key); },
+    /* Đăng nhập bằng mật khẩu = KEY Apps Script. Trả về số mục trên Sheet trước khi đăng nhập. */
+    async login(pass, remember, pushLocalIfEmpty) {
+      const u = sheetUrl(), n = await this.testGas(u, pass);
+      setConn({ mode: 'gas', url: u, key: pass }, remember);
+      backend = makeGas(u, pass);
+      const ld = localDocs();
+      if (n === 0 && pushLocalIfEmpty && Object.keys(ld).length && await pushLocalIfEmpty(Object.keys(ld).length)) await backend.bulk(ld);
+      await backend.start();
+      return n;
+    },
+    logout() { setConn(null); },
     async start() {
-      const c = getConn();
-      if (c && c.mode === 'gas' && c.url) backend = makeGas(c.url, c.key || '');
+      const c = getConn(), u = sheetUrl();
+      if (u && c && c.mode === 'gas' && c.url === u && c.key) backend = makeGas(u, c.key);
+      else if (c && c.mode === 'gas' && c.url && !u) backend = makeGas(c.url, c.key || '');
       else if (c && c.mode === 'local') backend = local;
       else if (window.claude && window.claude.use) backend = claudeBackend;
       else backend = local;
@@ -134,7 +156,7 @@
       const g = makeGas(url, key);
       const r = await fetch(url + (url.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(key) + '&t=' + Date.now());
       const j = await r.json();
-      if (j.error) throw new Error(j.error === 'unauthorized' ? 'Sai mật khẩu (KEY)' : j.error);
+      if (j.error) throw new Error(j.error === 'unauthorized' ? 'Sai mật khẩu' : j.error);
       return Object.keys(j.docs || {}).length;
     },
     /* Chuyển sang chế độ mới; nếu pushCurrent = true thì đẩy dữ liệu hiện có lên Sheet */

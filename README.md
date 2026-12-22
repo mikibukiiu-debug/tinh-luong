@@ -109,7 +109,20 @@ Mặc định web lưu dữ liệu **trong trình duyệt đang mở** (máy kh�
 4. Bấm **Triển khai** → **Cấp quyền truy cập** → chọn tài khoản Google → *Nâng cao → Đi tới … (không an toàn)* → **Cho phép**.
 5. Copy **URL ứng dụng web** (dạng `https://script.google.com/macros/s/AKfy…/exec`).
 
-### Bước B3. Kết nối trên web
+### Bước B3. Gắn Google Sheet vào web (cả team chỉ cần nhập mật khẩu)
+1. Mở file `js/config.js` (trên GitHub: vào file → bấm ✏️ **Edit**), dán URL Apps Script vào giữa hai dấu nháy:
+   ```js
+   window.SALARY_CONFIG = {
+     gasUrl: 'https://script.google.com/macros/s/AKfy.../exec'
+   };
+   ```
+   **Không** dán KEY vào file này.
+2. **Commit changes** (hoặc commit + push bằng GitHub Desktop). Cloudflare / GitHub Pages tự cập nhật sau 1–2 phút.
+3. Mở web: màn hình **SALARY – Nhập mật khẩu** hiện ra. **Mật khẩu chính là `SALARY_WEB_KEY`** trong Apps Script.
+4. Lần đầu, trên máy đang có dữ liệu: web báo *"Google Sheet đang trống"* → bấm **Đẩy lên**.
+5. Máy khác: mở link → nhập mật khẩu → thấy ngay dữ liệu chung. Tick **Ghi nhớ trên máy này** để lần sau khỏi nhập. Rời máy: **⚙ → Đăng xuất**.
+
+### Bước B3 (cách cũ). Kết nối thủ công trên từng máy
 1. Mở web → bấm **⚙ → Giao diện & lưu trữ**.
 2. Phần **Lưu trữ dữ liệu**: dán URL vào ô *URL Apps Script*, nhập KEY vào ô *Mật khẩu*.
 3. Nếu trình duyệt đang có dữ liệu muốn mang lên Sheet, tick **Đẩy dữ liệu đang có… lên Google Sheet**.

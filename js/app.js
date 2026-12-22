@@ -37,12 +37,15 @@ async function hashPass(pass, salt) {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 function unlockedHash() { try { return sessionStorage.getItem(UNLOCK_KEY) || localStorage.getItem(UNLOCK_KEY) || ''; } catch (e) { return ''; } }
-function isLocked() { return !!(S.settings.passHash && unlockedHash() !== S.settings.passHash); }
+const sheetMode = () => !!Store.sheetUrl() && Store.mode === 'gas';
+function isLocked() { if (sheetMode()) return false; return !!(S.settings.passHash && unlockedHash() !== S.settings.passHash); }
 function showLock() {
   const lk = isLocked();
   $('lock').hidden = !lk; document.body.classList.toggle('is-locked', lk);
   if (lk) { $('lock-err').textContent = ''; setTimeout(() => $('lock-pass').focus(), 50); }
-  $('btn-lock').hidden = !S.settings.passHash;
+  else if (!S.loginMode) document.body.classList.remove('is-locked');
+  $('btn-lock').hidden = !(S.settings.passHash || sheetMode());
+  $('btn-lock').querySelector('b').textContent = sheetMode() ? 'Đăng xuất' : 'Khóa màn hình';
   return lk;
 }
 
@@ -563,8 +566,11 @@ function openSettings() {
   const c = Store.conn() || {};
   $('gas-url').value = c.url || ''; $('gas-key').value = c.key || ''; $('gas-push').checked = false;
   $('conn-now').textContent = 'Đang lưu ở: ' + Store.label + (Store.mode === 'local' ? ' (chỉ máy & trình duyệt này thấy dữ liệu)' : Store.mode === 'gas' ? ' (cả team dùng chung)' : '');
-  $('pass-now').textContent = S.settings.passHash ? 'Đang bật mật khẩu. Ai mở web cũng phải nhập mật khẩu.' : 'Chưa đặt mật khẩu: ai có link là vào được.';
-  $('pass-new').value = ''; $('pass-new2').value = ''; $('pass-off').hidden = !S.settings.passHash;
+  const sm = sheetMode();
+  $('pass-now').innerHTML = sm ? 'Mật khẩu vào web <b>chính là KEY</b> ở dòng <code>SALARY_WEB_KEY</code> trong Apps Script. Đổi mật khẩu: sửa dòng đó → Lưu → Deploy → Manage deployments → ✏️ → Version: New version → Deploy.'
+    : S.settings.passHash ? 'Đang bật mật khẩu. Ai mở web cũng phải nhập mật khẩu.' : 'Chưa đặt mật khẩu: ai có link là vào được.';
+  for (const id of ['pass-new', 'pass-new2']) { $(id).value = ''; $(id).closest('.fld').hidden = sm; }
+  $('pass-set').hidden = sm; $('pass-off').hidden = sm || !S.settings.passHash;
   $('ov-set').hidden = false;
 }
 const menuOpen = o => { $('menu').hidden = !o; $('btn-menu').setAttribute('aria-expanded', o ? 'true' : 'false'); };
@@ -593,6 +599,16 @@ $('gas-off').onclick = async () => {
 };
 $('lock-form').onsubmit = async e => {
   e.preventDefault();
+  if (S.loginMode) {
+    const btn = $('lock-form').querySelector('button'); btn.disabled = true; $('lock-err').textContent = '';
+    try {
+      await Store.login($('lock-pass').value, $('lock-remember').checked,
+        n => dialog(`<h2>Google Sheet đang trống</h2><p>Trình duyệt này đang có ${n} mục dữ liệu (nhân sự, các tháng…). Đẩy lên Google Sheet để mọi người cùng dùng?</p>`, [{ t: 'Không', c: 'ghost', v: false }, { t: 'Đẩy lên', c: 'pri', v: true }]));
+      S.loginMode = false; $('lock-pass').value = ''; afterStart();
+    } catch (err) { $('lock-err').textContent = /Sai mật khẩu/.test(err.message) ? 'Sai mật khẩu' : 'Không kết nối được: ' + err.message; $('lock-pass').select(); }
+    finally { btn.disabled = false; }
+    return;
+  }
   try {
     const h = await hashPass($('lock-pass').value, S.settings.passSalt || '');
     if (h !== S.settings.passHash) { $('lock-err').textContent = 'Sai mật khẩu'; $('lock-pass').select(); return; }
@@ -618,7 +634,7 @@ $('pass-off').onclick = async () => {
   try { localStorage.removeItem(UNLOCK_KEY); sessionStorage.removeItem(UNLOCK_KEY); } catch (err) {}
   await Store.set('meta/settings', st).then(() => { $('ov-set').hidden = true; toast('Đã gỡ mật khẩu'); }, fail);
 };
-$('btn-lock').onclick = () => { try { sessionStorage.removeItem(UNLOCK_KEY); localStorage.removeItem(UNLOCK_KEY); } catch (err) {} showLock(); rerender(); };
+$('btn-lock').onclick = () => { if (sheetMode()) { Store.logout(); location.reload(); return; } try { sessionStorage.removeItem(UNLOCK_KEY); localStorage.removeItem(UNLOCK_KEY); } catch (err) {} showLock(); rerender(); };
 $('b-backup').onclick = backup;
 $('b-restore').onclick = () => $('restore-in').click();
 
@@ -693,13 +709,19 @@ addEventListener('hashchange', route);
 applyTheme(theme());
 S.cur = shiftMonth(new Date().getFullYear() + '-' + pad(new Date().getMonth() + 1), -1);
 route();
-Store.start().then(() => {
+function afterStart() {
   S.ready = true;
   showLock();
   const latest = [...S.months.keys()].sort().pop();
   if (latest && !S.months.has(S.cur)) S.cur = latest;
   rerender();
-}).catch(err => {
+}
+if (Store.needsLogin()) {
+  /* Web gắn sẵn Google Sheet: nhập mật khẩu (= KEY) để tải dữ liệu chung */
+  S.loginMode = true; $('load').hidden = true;
+  $('lock').hidden = false; document.body.classList.add('is-locked');
+  $('lock-remember').checked = true; setTimeout(() => $('lock-pass').focus(), 50);
+} else Store.start().then(afterStart).catch(err => {
   $('load').className = 'note err';
   $('load').textContent = 'Không tải được dữ liệu: ' + err.message + '. Mở Cài đặt (⚙) để kiểm tra kết nối.';
 });

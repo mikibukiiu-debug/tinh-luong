@@ -229,3 +229,4 @@ body.is-locked main,body.is-locked .top .wrap>*:not(.brand){visibility:hidden}
 .t3 input.tid::placeholder{color:var(--mute);opacity:.8}
 .t3 .pay{white-space:nowrap}
 @media(max-width:700px){.t3{min-width:0;table-layout:auto}.t3 col.w-name{width:38%}.t3 col.w-amt{width:24%}.t3 col.w-via{width:20%}.t3 col.w-pay{width:18%}}
+#ov-dlg{z-index:110}
