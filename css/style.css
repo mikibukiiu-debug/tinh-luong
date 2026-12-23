@@ -74,7 +74,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--acc);outline:none;box
 .month input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
 
 /* ===================== BƯỚC ===================== */
-.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:22px 0 20px}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:22px 0 20px}
 .step{display:flex;gap:14px;align-items:center;padding:16px 18px;border-radius:16px;background:var(--paper);border:1px solid var(--line);text-decoration:none;color:inherit;box-shadow:var(--shadow);transition:border-color .15s}
 .step:hover{border-color:color-mix(in srgb,var(--acc) 45%,var(--line))}
 .step.on{border-color:var(--acc);background:var(--soft)}
@@ -86,7 +86,8 @@ input:focus,select:focus,textarea:focus{border-color:var(--acc);outline:none;box
 .tabs a{padding:7px 13px;border-radius:9px;color:var(--ink2);text-decoration:none;font-size:14px;white-space:nowrap}
 .tabs a:hover{background:var(--soft)}
 .tabs a.on{background:var(--paper);color:var(--ink);box-shadow:var(--shadow);border:1px solid var(--line)}
-@media(max-width:760px){.steps{grid-template-columns:1fr}}
+@media(max-width:1000px){.steps{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){.steps{grid-template-columns:1fr}}
 
 /* ===================== THẺ TỔNG ===================== */
 .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
@@ -230,3 +231,7 @@ body.is-locked main,body.is-locked .top .wrap>*:not(.brand){visibility:hidden}
 .t3 .pay{white-space:nowrap}
 @media(max-width:700px){.t3{min-width:0;table-layout:auto}.t3 col.w-name{width:38%}.t3 col.w-amt{width:24%}.t3 col.w-via{width:20%}.t3 col.w-pay{width:18%}}
 #ov-dlg{z-index:110}
+
+.tq td{vertical-align:top}
+.tq summary{cursor:pointer;color:var(--ink2)}
+.step .n{flex:none}.step b{white-space:nowrap}
