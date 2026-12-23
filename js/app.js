@@ -403,15 +403,18 @@ function qboJE(lines) {
     const qc = (c.classMap[l.cls] || '').trim() || l.cls || '(Không class)', acc = (c.accountMap[l.cls] || '').trim() || c.expenseAccount, key = acc + '|' + qc;
     if (!groups.has(key)) groups.set(key, { cls: qc, acc, amt: 0, people: [], webCls: new Set() });
     const g = groups.get(key); g.amt += l.approved; g.webCls.add(l.cls);
-    g.people.push([l.name, l.cls, 'Lương ' + fmt(l.salary), 'Thực nhận ' + fmt(l.approved), [l.bank, l.bankNo].filter(Boolean).join(' '), l.paid ? 'PAID' : 'UNPAID', viaLabel(l.payVia), l.transId && 'Trans ' + l.transId, l.reason || l.podNote].filter(Boolean).join(' · '));
+    g.people.push({ name: l.name, amt: l.approved });
   }
   const debit = [...groups.values()], total = debit.reduce((a, g) => a + g.amt, 0);
-  return { c, debit, total };
+  const head = 'Lương tháng ' + mShort(S.cur);
+  debit.forEach(g => { g.desc = head + ' · ' + g.cls + ' (' + g.people.length + ' người)\n' + g.people.map(p => p.name + ': ' + fmt(p.amt)).join('\n'); });
+  const creditDesc = head + ' · ' + debit.reduce((a, g) => a + g.people.length, 0) + ' người · Tổng ' + fmt(total);
+  return { c, debit, total, creditDesc };
 }
 function vQbo(lines) {
   const m = curM(), st = status(m), v = $('v-qbo');
   if (!m) { v.innerHTML = emptyMonth(); return; }
-  const { c, debit, total } = qboJE(lines), jno = 'LUONG-' + S.cur, jdate = lastDay(S.cur);
+  const { c, debit, total, creditDesc } = qboJE(lines), jno = 'LUONG-' + S.cur, jdate = lastDay(S.cur);
   const webClasses = [...new Set(lines.map(l => l.cls))].sort((a, b) => a.localeCompare(b, 'vi'));
   const unm = webClasses.filter(k => !(c.classMap[k] || '').trim()), notQbo = [...new Set(debit.map(g => g.cls))].filter(x => !QBO_CLASSES.includes(x));
   let h = cards([
@@ -425,8 +428,8 @@ function vQbo(lines) {
   h += `<div class="bar"><span class="sub">Bút toán: Debit theo từng class (mặc định <b>${esc(c.expenseAccount)}</b>) · Credit <b>${esc(c.payableAccount)}</b></span><span class="sp"></span>
     <button class="btn ghost" id="b-qbo-copy">Copy</button><button class="btn ghost" id="b-qbo-csv">Tải CSV</button><button class="btn pri" id="b-qbo-xlsx">Tải file import QBO</button></div>
     <div class="panel"><table class="tq"><thead><tr><th>Account</th><th class="num">Debits</th><th class="num">Credits</th><th>Description</th><th>Class</th></tr></thead><tbody>
-    <tr><td><b>${esc(c.payableAccount)}</b></td><td></td><td class="num"><b>${fmt(total)}</b></td><td class="mute">Lương ${mShort(S.cur)}</td><td>${esc(c.payableClass) || '<span class="mute">—</span>'}</td></tr>` +
-    debit.map(g => `<tr><td>${esc(g.acc)}</td><td class="num"><b>${fmt(g.amt)}</b></td><td></td><td><details><summary>${g.people.length} người · ${esc([...g.webCls].join(', '))}</summary><div class="days" style="margin-top:6px">${esc(g.people.join('\n'))}</div></details></td><td><span class="badge b-acc">${esc(g.cls)}</span></td></tr>`).join('') +
+    <tr><td><b>${esc(c.payableAccount)}</b></td><td></td><td class="num"><b>${fmt(total)}</b></td><td class="days">${esc(creditDesc)}</td><td>${esc(c.payableClass) || '<span class="mute">—</span>'}</td></tr>` +
+    debit.map(g => `<tr><td>${esc(g.acc)}</td><td class="num"><b>${fmt(g.amt)}</b></td><td></td><td class="days">${esc(g.desc)}</td><td><span class="badge b-acc">${esc(g.cls)}</span></td></tr>`).join('') +
     `<tr class="tot"><td>Tổng</td><td class="num">${fmt(total)}</td><td class="num">${fmt(total)}</td><td colspan="2" class="${total ? 'pos' : ''}">Cân bằng ✓</td></tr></tbody></table></div>
     <h3 style="font-size:15px;margin:24px 0 8px">Ghép class web → Class QBO và tài khoản</h3><p class="sub" style="margin:0 0 8px">Ô tài khoản để trống = dùng tài khoản chi phí mặc định.</p>
     <div class="panel" data-live><table><thead><tr><th>Class trên web</th><th class="num">Số người</th><th class="num">Thực nhận</th><th>Class QBO</th><th>Tài khoản Debit</th></tr></thead><tbody>` +
@@ -443,10 +446,10 @@ function vQbo(lines) {
   v.innerHTML = h;
 }
 function qboRows() {
-  const { c, debit, total } = qboJE(monthLines(curM(), S.cur)), jno = 'LUONG-' + S.cur, d = lastDay(S.cur), dd = d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4);
+  const { c, debit, total, creditDesc } = qboJE(monthLines(curM(), S.cur)), jno = 'LUONG-' + S.cur, d = lastDay(S.cur), dd = d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4);
   return [['Journal No', 'Journal Date', 'Account', 'Debits', 'Credits', 'Description', 'Name', 'Class'],
-    [jno, dd, c.payableAccount, '', total, 'Lương ' + mShort(S.cur), '', c.payableClass],
-    ...debit.map(g => [jno, dd, g.acc, g.amt, '', g.people.join('\n'), '', g.cls])];
+    [jno, dd, c.payableAccount, '', total, creditDesc, '', c.payableClass],
+    ...debit.map(g => [jno, dd, g.acc, g.amt, '', g.desc, '', g.cls])];
 }
 function qboXlsx() { if (!window.XLSX) return toast('Thư viện Excel chưa tải xong'); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(qboRows()), 'Journal'); saveFile('QBO_JE_Luong_' + S.cur + '.xlsx', new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); }
 function qboCsv() { const q = v => { v = String(v ?? ''); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }; saveFile('QBO_JE_Luong_' + S.cur + '.csv', new Blob(['\ufeff' + qboRows().map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })); }
@@ -752,7 +755,7 @@ document.addEventListener('change', e => {
   const tr = t.closest('tr[data-id]'); const id = t.dataset.id2 || (tr && tr.dataset.id); if (!id) return;
   if (f === 'manual') { const raw = t.value.trim(); return saveLine(id, { manual: raw === '' ? null : pnum(raw) }); }
   if (f === 'adjust') { const n = pnum(t.value); return saveLine(id, { adjust: n }); }
-  if (f === 'paid') return saveLine(id, { paid: t.checked });
+  if (f === 'paid') { const lb = t.closest('.pay'); if (lb) { lb.classList.toggle('on', t.checked); lb.lastChild.textContent = t.checked ? 'Đã trả' : 'Chưa trả'; } return saveLine(id, { paid: t.checked }); }
   if (f === 'ok') return saveLine(id, { ok: t.checked });
   if (f === 'payVia') return saveLine(id, { payVia: t.value });
   return saveLine(id, { [f]: t.value.trim() });

@@ -23,6 +23,8 @@
   }
 
   let data = {};            // path -> document
+  const pendingPatch = {}, waiters = {}, timers = {};   // gom nhiều lần sửa nhỏ thành 1 lần ghi
+  const dirty = () => Object.keys(pendingPatch).length > 0;
   let listeners = [];
   let backend = null;
   const emit = () => listeners.forEach(f => f(data));
@@ -64,11 +66,11 @@
       return j;
     }
     async function pull() {
-      if (pending) return;
+      if (pending || dirty()) return;
       const r = await fetch(url + (url.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(key) + '&t=' + Date.now());
       const j = await r.json();
       if (j.error) throw new Error(j.error);
-      if (pending) return;
+      if (pending || dirty()) return;
       data = j.docs || {};
       emit();
     }
@@ -148,7 +150,25 @@
       await backend.start();
     },
     set: (p, d) => queue(p, () => backend.set(p, d)),
-    update: (p, d) => queue(p, () => backend.update(p, d)),
+    /* Cập nhật hiện ngay trên màn hình; các lần sửa liên tiếp cùng một document được gom lại, ghi 1 lần sau 0,4 giây */
+    update(p, d) {
+      if (!data[p]) return queue(p, () => backend.update(p, d));
+      merge(data[p], d); emit();
+      pendingPatch[p] = merge(pendingPatch[p] || {}, clone(d));
+      return new Promise((res, rej) => {
+        (waiters[p] = waiters[p] || []).push({ res, rej });
+        clearTimeout(timers[p]);
+        timers[p] = setTimeout(() => {
+          const patch = pendingPatch[p], ws = waiters[p] || [];
+          delete waiters[p];
+          queue(p, async () => {
+            delete pendingPatch[p];
+            try { await backend.update(p, patch); ws.forEach(w => w.res()); }
+            catch (e) { ws.forEach(w => w.rej(e)); if (backend.pull) backend.pull().catch(() => {}); }
+          });
+        }, 400);
+      });
+    },
     remove: (p) => queue(p, () => backend.remove(p)),
     async refresh() { if (backend.pull) await backend.pull(); },
     /* Thử kết nối Google Sheet, trả về số document đang có ở Sheet */
